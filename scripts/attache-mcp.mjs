@@ -49,6 +49,7 @@ import { lireRegistre, recouperRegistres } from './attache/registre.mjs'
 import { readDossierMemory, appendDossierMemory } from './attache/dossierMemory.mjs'
 import { analyserReseau, listerLiens, listerFiches, lireDocumentExNihilo, cartoHistoire, rapprochementsInterDossiers, recoupementMecs, cartoCorpus } from './attache/carto.mjs'
 import { analyseAvancee, cheminEntre } from './attache/cartoGraphe.mjs'
+import { cartoDossier, cartoPersonne, cartoLien, cartoCamp, cartoMarquer, cartoAire, cartoZone } from './attache/cartoEcriture.mjs'
 import { lireSignaux } from './attache/recoupements.mjs'
 import { pageFichierGlobal, GLOBAL_EXTRACTIONS_MAX, THEMES } from './attache/global.mjs'
 import { readInstructionsProjet, writeInstructionsProjet } from './attache/instructionsProjet.mjs'
@@ -91,6 +92,7 @@ const OUTILS_DOSSIER_INTERDITS_RUN_AUTONOME = new Set([
   'actualiser_description',
   'routine_enregistrer', 'routine_suspendre', 'routine_supprimer',
   'instructions_projet_enregistrer',
+  'carto_dossier', 'carto_personne', 'carto_lien', 'carto_camp', 'carto_marquer', 'carto_aire', 'carto_zone',
 ])
 
 // ── Définition des outils ──
@@ -1639,6 +1641,140 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
     handler: async () => listerLiens(keys),
   },
   {
+    name: 'carto_dossier',
+    description: 'ÉCRITURE DIRECTE sur la carte, sur INSTRUCTION EXPRESSE du magistrat (ce qu\'il ferait lui-même à l\'écran) — jamais de ta propre initiative : ce que tu détectes passe par proposer_*. DOSSIER EX NIHILO de la carte. action "creer" (label requis) | "modifier" (dossier = libellé exact ou id ; ne renseigner QUE les champs à changer) | "supprimer" (avec les liens qui pointent dessus). Champs : label (renommer), dateApprox, notes + notesMode ("remplacer" par défaut, "ajouter" à la suite ; "" efface), natinfCodes (remplace la liste), ajouterPersonnes / retirerPersonnes (noms ; une personne inconnue de la carte est créée ex nihilo, une personne connue est rattachée à son nœud), verserDocuments [{nom, texte}] (synthèse ou pièce en texte, 400 000 car. max, 1 000 000 par dossier ; même nom = remplacé), retirerDocuments (noms). Relis carto_lire_fiches avant pour viser le bon dossier.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['creer', 'modifier', 'supprimer'] },
+        dossier: { type: 'string', description: 'Libellé exact ou id (dexn_…) du dossier visé (modifier / supprimer)' },
+        label: { type: 'string', description: 'Libellé (création) ou nouveau libellé (modification)' },
+        dateApprox: { type: 'string', description: 'Date ou période approximative ("" efface)' },
+        notes: { type: 'string', description: 'Description / notes de la fiche' },
+        notesMode: { type: 'string', enum: ['remplacer', 'ajouter'], description: 'Défaut "remplacer"' },
+        natinfCodes: { type: 'array', items: { type: 'string' }, description: 'Liste complète des NATINF ([] efface)' },
+        ajouterPersonnes: { type: 'array', items: { type: 'string' } },
+        retirerPersonnes: { type: 'array', items: { type: 'string' } },
+        verserDocuments: { type: 'array', items: { type: 'object', properties: { nom: { type: 'string' }, texte: { type: 'string' } }, required: ['nom', 'texte'] } },
+        retirerDocuments: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['action'],
+    },
+    handler: async (a) => cartoDossier(keys, a),
+    write: true,
+  },
+  {
+    name: 'carto_personne',
+    description: 'ÉCRITURE DIRECTE sur la carte, sur INSTRUCTION EXPRESSE du magistrat (ce qu\'il ferait lui-même à l\'écran) — jamais de ta propre initiative : ce que tu détectes passe par proposer_*. PERSONNE de la carte (fiche). action "creer" (personne absente de la carte) | "modifier" (personne existante — MEC réel ou ex nihilo ; sa fiche est créée si besoin) | "supprimer" (fiche ex nihilo et ses liens ; un MEC réel se retire de son dossier, pas d\'ici). Champs : nouveauNom (renommage propagé à tous les dossiers ex nihilo, liens, camps, scores, épingles, aires — réservé aux personnes ex nihilo), alias (remplace la liste), ajouterAlias / retirerAlias, statut (actif | dormant | decede | libere ; "" efface), notes + notesMode ("remplacer" par défaut ou "ajouter").',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['creer', 'modifier', 'supprimer'] },
+        nom: { type: 'string', description: 'Nom de la personne (casse, accents, ordre des mots indifférents)' },
+        nouveauNom: { type: 'string' },
+        alias: { type: 'array', items: { type: 'string' } },
+        ajouterAlias: { type: 'array', items: { type: 'string' } },
+        retirerAlias: { type: 'array', items: { type: 'string' } },
+        statut: { type: 'string', enum: ['actif', 'dormant', 'decede', 'libere', ''] },
+        notes: { type: 'string' },
+        notesMode: { type: 'string', enum: ['remplacer', 'ajouter'] },
+      },
+      required: ['action', 'nom'],
+    },
+    handler: async (a) => cartoPersonne(keys, a),
+    write: true,
+  },
+  {
+    name: 'carto_lien',
+    description: 'ÉCRITURE DIRECTE sur la carte, sur INSTRUCTION EXPRESSE du magistrat (ce qu\'il ferait lui-même à l\'écran) — jamais de ta propre initiative : ce que tu détectes passe par proposer_*. LIEN DE RENSEIGNEMENT. action "creer" (source, cible, label, notes) | "modifier" | "supprimer". Extrémités = nom d\'une personne de la carte OU libellé exact d\'un dossier ex nihilo. Pour modifier/supprimer : id (carto_lister_liens) ou le couple source/cible. Modification : label, notes (+ notesMode), nouvelleSource, nouvelleCible.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['creer', 'modifier', 'supprimer'] },
+        id: { type: 'string' },
+        source: { type: 'string' },
+        cible: { type: 'string' },
+        label: { type: 'string', description: 'Nature du lien ("" efface)' },
+        notes: { type: 'string' },
+        notesMode: { type: 'string', enum: ['remplacer', 'ajouter'] },
+        nouvelleSource: { type: 'string' },
+        nouvelleCible: { type: 'string' },
+      },
+      required: ['action'],
+    },
+    handler: async (a) => cartoLien(keys, a),
+    write: true,
+  },
+  {
+    name: 'carto_camp',
+    description: 'ÉCRITURE DIRECTE sur la carte, sur INSTRUCTION EXPRESSE du magistrat (ce qu\'il ferait lui-même à l\'écran) — jamais de ta propre initiative : ce que tu détectes passe par proposer_*. CAMPS. action "assigner" (camp + membres ; remplace le camp actuel de ces membres ; couleur hex facultative, sinon celle du camp) | "retirer" (membres sortis de leur camp) | "modifier" (camp : nouveauLibelle et/ou couleur ; renommer vers un camp existant fusionne) | "supprimer" (le camp entier).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['assigner', 'retirer', 'modifier', 'supprimer'] },
+        camp: { type: 'string' },
+        membres: { type: 'array', items: { type: 'string' } },
+        couleur: { type: 'string', description: '#rrggbb' },
+        nouveauLibelle: { type: 'string' },
+      },
+      required: ['action'],
+    },
+    handler: async (a) => cartoCamp(keys, a),
+    write: true,
+  },
+  {
+    name: 'carto_marquer',
+    description: 'ÉCRITURE DIRECTE sur la carte, sur INSTRUCTION EXPRESSE du magistrat (ce qu\'il ferait lui-même à l\'écran) — jamais de ta propre initiative : ce que tu détectes passe par proposer_*. ARBITRAGES sur une personne : bonus de score (points, ex. -10 à +20 ; 0 retire) et sa raison, rôle (lieutenant | chef_reseau ; "" retire), épingle (true / false). Ne renseigner que ce qui change.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        personne: { type: 'string' },
+        bonus: { type: 'number' },
+        raison: { type: 'string' },
+        role: { type: 'string', enum: ['lieutenant', 'chef_reseau', ''] },
+        epingle: { type: 'boolean' },
+      },
+      required: ['personne'],
+    },
+    handler: async (a) => cartoMarquer(keys, a),
+    write: true,
+  },
+  {
+    name: 'carto_aire',
+    description: 'ÉCRITURE DIRECTE sur la carte, sur INSTRUCTION EXPRESSE du magistrat (ce qu\'il ferait lui-même à l\'écran) — jamais de ta propre initiative : ce que tu détectes passe par proposer_*. AIRES ANNOTÉES (groupes nommés sur la carte). action "creer" (label, membres, notes, couleur) | "modifier" (aire = libellé ou id ; label, notes + notesMode, couleur, membres (remplace), ajouterMembres, retirerMembres) | "supprimer". Membres = personnes ou libellés de dossiers ex nihilo.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['creer', 'modifier', 'supprimer'] },
+        aire: { type: 'string' },
+        label: { type: 'string' },
+        notes: { type: 'string' },
+        notesMode: { type: 'string', enum: ['remplacer', 'ajouter'] },
+        couleur: { type: 'string', description: '#rrggbb' },
+        membres: { type: 'array', items: { type: 'string' } },
+        ajouterMembres: { type: 'array', items: { type: 'string' } },
+        retirerMembres: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['action'],
+    },
+    handler: async (a) => cartoAire(keys, a),
+    write: true,
+  },
+  {
+    name: 'carto_zone',
+    description: 'ÉCRITURE DIRECTE sur la carte, sur INSTRUCTION EXPRESSE du magistrat (ce qu\'il ferait lui-même à l\'écran) — jamais de ta propre initiative : ce que tu détectes passe par proposer_*. ZONE d\'un tag (service d\'enquête…) : les dossiers portant ce tag sont attirés vers la zone (centre, N, NE, E, SE, S, SW, W, NW) ; zone "" retire l\'assignation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tag: { type: 'string' },
+        zone: { type: 'string', enum: ['centre', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW', ''] },
+      },
+      required: ['tag', 'zone'],
+    },
+    handler: async (a) => cartoZone(keys, a),
+    write: true,
+  },
+  {
     name: 'proposer_lien',
     description: 'Propose un LIEN DE RENSEIGNEMENT détecté en lisant une pièce, un CR, une description ou un document versé (communications récurrentes, lien familial, logistique, même adresse/plaque/téléphone…) et non encore tracé sur la carte. Créé sur la carte SEULEMENT au ✓ de l\'administrateur. TOUJOURS motiver : la nature du lien (label) ET la source précise. Chaque extrémité est une personne (MEC réel ou ex nihilo — proposer_mec_carto d\'abord si surnom/second plan absent des dossiers) OU le libellé EXACT d\'un dossier ex nihilo de la carte (lien personne ↔ dossier : implication au sens large). `numero` FACULTATIF = dossier d\'où vient la détection ; pour un lien transversal, laisse-le vide.',
     inputSchema: {
@@ -1870,6 +2006,7 @@ const INSTRUCTIONS_CONNECTEUR = [
   '  4. Chaque réponse porte un bloc `sources` : quel coffre a fourni les résultats d\'audience et quand il a été mis à jour. Si `repli: true` y apparaît, les chiffres d\'audience viennent d\'une copie qui n\'est plus alimentée : le DIRE au magistrat avant de les citer, et ne rien produire pour un tiers sur ces valeurs sans les avoir confrontées à son écran.',
   '  5. Pour VOIR ce qu\'il voit : stats_graphique, avec `graphiques` (plusieurs d\'un coup) et `annee`. Décrire les dynamiques d\'après l\'image, mais donner les nombres d\'après les données jointes.',
   'GROS STOCK ET ARCHIVES : lister_dossiers est paginé et filtrable — portee:"archives" (les archivés SEULS), portee:"toutes", `filtre` (numéro, objet, mis en cause), offset/limit ; la réponse dit ce qui reste et à quel offset reprendre. Une population de dossiers n\'est jamais hors de portée : déroule les pages.',
+  'CARTOGRAPHIE — sur instruction expresse du magistrat, TOUT se modifie directement sur la carte : carto_dossier (dossiers ex nihilo : fiche, personnes, documents, suppression), carto_personne (fiches : nom, surnoms, statut, notes), carto_lien, carto_camp, carto_marquer (bonus, rôle, épingle), carto_aire (aires annotées), carto_zone (zones des tags). État courant : carto_lire_fiches et carto_lister_liens. Ce que tu détectes de toi-même reste une proposition (proposer_*).',
   'TRAVAIL DE FOND SUR UN DOSSIER (réquisitoire définitif, synthèse générale, dépouillement) : dossier_global — TOUTES les pièces en texte dans un seul fichier : en tête la fiche du dossier, la chronologie et le registre des pièces ; puis le sommaire et un bloc par pièce, classées par THÈME (auditions, synthese, telephonie, expertises, surveillances, decisions, autres — `theme` pour n\'en lire qu\'un), chaque pièce portant un numéro stable P-xxxx (citable d\'une conversation à l\'autre) et son chemin (la cote) ; paginé ; dossier volumineux : thème par thème ou pochette par pochette (panorama de dossier_arborescence). Pour LOCALISER sans tout lire : pieces_chercher (avec numero : un dossier ; SANS numero : TOUT le fonds — enquêtes archivées, instructions, documents de la carte — avec alternatives en OU et "expressions exactes"), registre_lire. Pour CROISER des affaires : registre_recouper (entités partagées, `entite` pour une valeur précise), recoupements_lire (veille hebdomadaire, `inedits:true` pour les ponts que rien ne montrait ; un signal marqué `pieceSuspecte` est un faux pont probable — pieces_mal_classees liste les pièces versées dans le mauvais dossier), carto_analyser et carto_chemin (sourcé).',
   'RÉDACTION DES ACTES : c\'est ICI, dans Claude web, qu\'ils se rédigent — l\'attaché de SIRAL ne rédige plus (il actualise, recoupe, prépare). Avant de rédiger : instructions_projet_lire (les instructions de référence du projet, tenues dans SIRAL et révisées sur les corrections du magistrat — elles peuvent être plus récentes que celles collées dans le projet), trames_lister / trame_lire (le plan-type du magistrat, qui PRIME sur un modele-* du même type), skills_lister / skill_lire (sa méthode), kb_chercher / kb_lire (son fond documentaire, documents ★ en réflexe), lire_dossier (NATINF enregistrés, mis en cause, échéancier) et chronologie_lire. Les instructions, la mémoire et la base de connaissances de ton projet Claude web PRIMENT sur ces ressources ; SIRAL les garde en mémoire et les améliore (propositions ✓/✗ du magistrat).',
   'Écritures (actes, CR, à-faire, NATINF, dossiers…) : réservées aux instructions explicites du magistrat — en cas de doute, demande-lui dans la conversation avant d\'écrire. Chaque écriture est versionnée (réversible) et journalisée dans son audit ; les données partagées sont signées de son nom, jamais « IA ».',
