@@ -44,7 +44,7 @@ export function loadOverlay(keys) {
   try { return decryptJson(keys.global, env) } catch { return null }
 }
 
-function saveOverlay(keys, file) {
+export function saveOverlay(keys, file) {
   file.updatedAt = new Date().toISOString()
   file.updatedBy = author(keys)
   file.computerName = 'SIRAL'
@@ -65,11 +65,14 @@ export function listerFiches(keys) {
   const nomDeMec = new Map()
   for (const m of ov?.mecsExNihilo || []) nomDeMec.set(m.id, m.displayName || m.id)
   const fichesPersonnes = (ov?.mecsExNihilo || []).slice(0, 400).map((m) => ({
+    id: m.id,
     nom: m.displayName || m.id,
     alias: (m.alias || []).slice(0, 12),
+    statut: m.statut,
     notes: m.notes ? String(m.notes) : undefined,
   }))
   const dossiers = (ov?.dossiersExNihilo || []).slice(0, 250).map((d) => ({
+    id: d.id,
     label: d.label,
     dateApprox: d.dateApprox,
     misEnCause: (d.mecIds || []).map((id) => nomDeMec.get(id) || id).slice(0, 30),
@@ -88,14 +91,23 @@ export function listerFiches(keys) {
     personne: c.mecId,
     camp: c.label,
   }))
+  const nomNoeud = (id) => nomDeMec.get(id) || (ov?.dossiersExNihilo || []).find((d) => d.id === id)?.label || id
   return {
     contentieux: attacheTj(),
     nbFichesPersonnes: fichesPersonnes.length,
     nbDossiersExNihilo: dossiers.length,
-    note: 'Notes et descriptions saisies PAR LE MAGISTRAT sur la carte : source de renseignement de première main, à recouper avec les pièces. Ne jamais les contredire ni proposer de les réécrire — un enrichissement s\'AJOUTE (proposer_note_mec). Les camps listés sont des décisions du magistrat : ne pas re-proposer ces personnes dans un autre camp.',
+    note: 'Notes et descriptions saisies PAR LE MAGISTRAT sur la carte : source de renseignement de première main, à recouper avec les pièces. De ta propre initiative, ne jamais les contredire ni les réécrire — un enrichissement s\'AJOUTE (proposer_note_mec). Les camps listés sont des décisions du magistrat : ne pas re-proposer ces personnes dans un autre camp. Sur INSTRUCTION EXPRESSE du magistrat, tout se modifie directement : carto_dossier, carto_personne, carto_lien, carto_camp, carto_marquer, carto_aire, carto_zone.',
     fichesPersonnes,
     dossiersExNihilo: dossiers,
     camps,
+    // Arbitrages du magistrat, tous modifiables sur son instruction
+    // (carto_marquer, carto_aire, carto_zone).
+    scores: (ov?.mecScoreBoosts || []).map((b) => ({ personne: b.mecId, bonus: b.bonus, raison: b.reason, role: b.role })),
+    epingles: ov?.pinnedMecIds || [],
+    aires: (ov?.clusterAnnotations || []).map((c) => ({
+      id: c.id, label: c.label, notes: c.notes, couleur: c.color, membres: (c.nodeIds || []).map(nomNoeud),
+    })),
+    zones: (ov?.tagZones || []).map((t) => ({ tag: t.tag, zone: t.zone })),
   }
 }
 
@@ -837,7 +849,7 @@ export async function appendDossierExNihilo(keys, { label, dateApprox, misEnCaus
   return { ok: true, mecsCrees: crees, mecsLies: lies }
 }
 
-function emptyOverlay() {
+export function emptyOverlay() {
   const now = new Date().toISOString()
   return {
     pinnedMecIds: [], mecsExNihilo: [], dossiersExNihilo: [], liensRenseignement: [],
