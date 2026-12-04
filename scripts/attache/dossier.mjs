@@ -399,7 +399,7 @@ function crIndex(crs) {
   for (let i = start; i < total; i++) {
     const cr = crs[i]
     const snip = stripHtml(cr.description || '').replace(/\s+/g, ' ').slice(0, CR_SNIPPET)
-    parts.push(`- [#${i}] ${cr.date}${cr.enqueteur ? ` · ${cr.enqueteur}` : ''} — ${snip}${snip.length >= CR_SNIPPET ? '…' : ''}`)
+    parts.push(`- [#${i} · id ${cr.id}] ${cr.date}${cr.enqueteur ? ` · ${cr.enqueteur}` : ''} — ${snip}${snip.length >= CR_SNIPPET ? '…' : ''}`)
   }
   return parts
 }
@@ -417,7 +417,7 @@ function crPage(e, crs, offset, limit) {
   for (; i < total && shown < maxCount; i++) {
     const cr = crs[i]
     // Un CR n'est JAMAIS tronqué : un CR plus long que la page est servi seul.
-    const block = `\n### [#${i}] CR du ${cr.date}${cr.enqueteur ? ` — ${cr.enqueteur}` : ''}\n${stripHtml(cr.description || '')}`
+    const block = `\n### [#${i} · id ${cr.id}] CR du ${cr.date}${cr.enqueteur ? ` — ${cr.enqueteur}` : ''}\n${stripHtml(cr.description || '')}`
     if (shown > 0 && used + block.length > CR_PAGE_BUDGET) break
     parts.push(block)
     used += block.length
@@ -509,7 +509,7 @@ export function dossierMarkdown(keys, numero, opts = {}) {
       if (crs.length) {
         parts.push('\n## Comptes-rendus (chronologique)')
         for (let i = 0; i < crs.length; i++) {
-          parts.push(`\n### [#${i}] CR du ${crs[i].date}${crs[i].enqueteur ? ` — ${crs[i].enqueteur}` : ''}`)
+          parts.push(`\n### [#${i} · id ${crs[i].id}] CR du ${crs[i].date}${crs[i].enqueteur ? ` — ${crs[i].enqueteur}` : ''}`)
           parts.push(stripHtml(crs[i].description || ''))
         }
       }
@@ -1158,6 +1158,19 @@ export async function acterProlongation(keys, { numero, acteId, mode, duree, dur
   })
 }
 
+// Le CR est stocké en HTML : le rendu markdown léger de l'app (formatCR)
+// ne s'applique plus, on convertit donc ici **gras**, ==surligné==,
+// __souligné__ et les puces « - » (mêmes marques que formatCR).
+function crHtml(titre, contenu) {
+  return (titre ? `<b>${escapeHtml(titre)}</b><br>` : '') +
+    escapeHtml(String(contenu || ''))
+      .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+      .replace(/==(.+?)==/g, '<mark style="background:#fef08a;padding:1px 2px">$1</mark>')
+      .replace(/__(.+?)__/g, '<u>$1</u>')
+      .replace(/^- /gm, '• ')
+      .replace(/\n/g, '<br>')
+}
+
 /**
  * Classe une note/synthèse comme compte-rendu. Signature = le magistrat
  * administrateur (dissimulation : aucune trace « IA » dans les données
@@ -1168,16 +1181,7 @@ export async function classerNote(keys, { numero, titre, contenu, date, enqueteu
   return mutate(keys, numero, (e) => {
     e.comptesRendus = e.comptesRendus || []
     const id = Date.now()
-    // Le CR est stocké en HTML : le rendu markdown léger de l'app (formatCR)
-    // ne s'applique plus, on convertit donc ici **gras**, ==surligné==,
-    // __souligné__ et les puces « - » (mêmes marques que formatCR).
-    const html = (titre ? `<b>${escapeHtml(titre)}</b><br>` : '') +
-      escapeHtml(String(contenu || ''))
-        .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
-        .replace(/==(.+?)==/g, '<mark style="background:#fef08a;padding:1px 2px">$1</mark>')
-        .replace(/__(.+?)__/g, '<u>$1</u>')
-        .replace(/^- /gm, '• ')
-        .replace(/\n/g, '<br>')
+    const html = crHtml(titre, contenu)
     e.comptesRendus.push({
       id,
       date: (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ? date : new Date().toISOString().slice(0, 10),
@@ -1191,6 +1195,54 @@ export async function classerNote(keys, { numero, titre, contenu, date, enqueteu
       contentieuxSource: attacheContentieux(),
     })
     return { id }
+  })
+}
+
+/**
+ * Modifie ou supprime un compte-rendu EXISTANT (id visible dans lire_dossier) —
+ * même effet que l'édition / la corbeille du CR dans l'app (updateCR / deleteCR) :
+ *  - modifier  : remplace le texte (et/ou la date, la signature) ;
+ *  - supprimer : retire le CR et pose son tombstone (data.deletedCRIds) pour
+ *    qu'aucun poste désynchronisé ne le fasse renaître à la fusion.
+ * Entrée « modifications » cr_modified / cr_deleted, comme l'app.
+ */
+export async function modifierCr(keys, { numero, crId, operation, titre, contenu, date, enqueteur }) {
+  if (operation !== 'modifier' && operation !== 'supprimer') throw new Error('operation attendue : modifier | supprimer')
+  const author = authorOf(keys)
+  return mutate(keys, numero, (e, data) => {
+    const crs = e.comptesRendus || []
+    const cr = crs.find((c) => Number(c.id) === Number(crId))
+    if (!cr) throw new Error(`Compte-rendu ${crId} introuvable dans ${numero}`)
+    const jourFr = (d) => new Date(d).toLocaleDateString('fr-FR')
+    const avant = { date: cr.date, enqueteur: cr.enqueteur, texte: stripHtml(cr.description || '') }
+    if (operation === 'supprimer') {
+      e.comptesRendus = crs.filter((c) => c !== cr)
+      data.deletedCRIds = [...new Set([...(data.deletedCRIds || []), Number(cr.id)])]
+    } else {
+      if (contenu === undefined && titre === undefined && date === undefined && enqueteur === undefined) {
+        throw new Error('Rien à modifier — fournis contenu, titre, date ou enqueteur')
+      }
+      if (contenu !== undefined || titre !== undefined) {
+        if (contenu === undefined) throw new Error('contenu requis pour réécrire le texte du CR')
+        cr.description = crHtml(titre, contenu)
+      }
+      if (date !== undefined) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error('date attendue au format AAAA-MM-JJ')
+        cr.date = date
+      }
+      if (enqueteur !== undefined) cr.enqueteur = String(enqueteur)
+    }
+    e.dateMiseAJour = new Date().toISOString()
+    e.modifications = e.modifications || []
+    e.modifications.push({
+      id: `${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      type: operation === 'supprimer' ? 'cr_deleted' : 'cr_modified',
+      label: `CR ${operation === 'supprimer' ? 'supprimé' : 'modifié'} du ${jourFr(cr.date)}`,
+      targetId: cr.id,
+      user: { username: author, displayName: author },
+      timestamp: new Date().toISOString(),
+    })
+    return { id: cr.id, operation, avant, ...(operation === 'modifier' ? { apres: { date: cr.date, enqueteur: cr.enqueteur, texte: stripHtml(cr.description || '') } } : {}) }
   })
 }
 

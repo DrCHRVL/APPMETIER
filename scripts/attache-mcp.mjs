@@ -25,7 +25,7 @@ import {
   listEnquetes, dossierMarkdown, readDocumentText, verifierCompletude,
   enregistrerActe, acterProlongation, classerNote, ajouterTodo, terminerTodo, listerDml,
   actualiserDescription, diagnostiquerDossier, diagnostiquerAffichage, arborescenceDocuments,
-  ajouterNatinfs, creerDossier, ajouterMec, modifierMec, modifierActe, modifierDossier, archiverDossier,
+  ajouterNatinfs, creerDossier, ajouterMec, modifierMec, modifierActe, modifierCr, modifierDossier, archiverDossier,
 } from './attache/dossier.mjs'
 import { chercherDansPieces } from './attache/recherche.mjs'
 import { STYLE_DESCRIPTION } from './attache/consignes.mjs'
@@ -83,7 +83,7 @@ const IS_RUN_AUTONOME = runContext === 'apprentissage' || runContext === 'etude'
 // il propose (proposer_*), signale, et n'agit directement que sur SES
 // méthodes. Garde-fou logiciel, pas seulement une consigne.
 const OUTILS_DOSSIER_INTERDITS_RUN_AUTONOME = new Set([
-  'enregistrer_acte', 'acter_prolongation', 'modifier_acte', 'classer_note',
+  'enregistrer_acte', 'acter_prolongation', 'modifier_acte', 'classer_note', 'modifier_cr',
   'ajouter_todo', 'terminer_todo', 'ajouter_natinfs', 'creer_dossier',
   'modifier_dossier', 'archiver_dossier', 'ajouter_mec', 'modifier_mec',
   'enregistrer_audience',
@@ -438,6 +438,25 @@ const TOOLS = [
     description: 'Classe une note ou synthèse au dossier comme compte-rendu — visible dans la liste des comptes rendus ET la chronologie de l\'enquête. Signé de la signature configurée (Paramètres → Attaché IA, ex. « AUDRAN C ») ou, à défaut, du nom de l\'administrateur : jamais aucune trace « attaché » ni « IA » dans les données partagées.',
     inputSchema: { type: 'object', properties: { numero: { type: 'string' }, titre: { type: 'string' }, contenu: { type: 'string' } }, required: ['numero', 'contenu'] },
     handler: async (a) => classerNote(keys, a),
+    write: true,
+  },
+  {
+    name: 'modifier_cr',
+    description: 'MODIFIE ou SUPPRIME un compte-rendu EXISTANT du dossier (id affiché dans lire_dossier : « [#i · id N] ») — même effet que l\'édition / la corbeille du CR dans l\'app. operation "modifier" : remplace le texte (contenu, titre facultatif — mêmes marques que classer_note), et/ou la date ou la signature (enqueteur) ; operation "supprimer" : retire le CR (suppression définitive, propagée à tous les postes). RÉSERVÉ aux instructions explicites du magistrat (corriger, compléter, remplacer ou supprimer un CR). Pour compléter un CR, préfère le modifier plutôt que d\'en classer un second (pas de doublon).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        numero: { type: 'string' },
+        crId: { type: 'number', description: 'id du CR (lire_dossier)' },
+        operation: { type: 'string', enum: ['modifier', 'supprimer'] },
+        titre: { type: 'string' },
+        contenu: { type: 'string', description: 'modifier : nouveau texte intégral du CR' },
+        date: { type: 'string', description: 'modifier : nouvelle date AAAA-MM-JJ' },
+        enqueteur: { type: 'string', description: 'modifier : nouvelle signature' },
+      },
+      required: ['numero', 'crId', 'operation'],
+    },
+    handler: async (a) => modifierCr(keys, a),
     write: true,
   },
   {
