@@ -90,6 +90,8 @@ d'y rédiger** : l'application n'a plus ni chat ni atelier d'actes.
   citées par leur numéro P-xxxx ;
 - « Enregistre l'autorisation d'écoute signée ce matin » → `modifier_acte`
   (écriture versionnée, auditée) ;
+- « Complète / corrige / supprime le CR de la GAV » → `modifier_cr`
+  (operation `modifier` ou `supprimer`, id du CR lu dans `lire_dossier`) ;
 - « Rédige la prolongation » → `trame_lire` + `skill_lire` +
   `lire_dossier`, rédaction et livraison ici, dans la conversation (rien
   n'est rangé dans SIRAL) ;
