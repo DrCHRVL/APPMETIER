@@ -1402,7 +1402,7 @@ export async function ajouterMec(keys, { numero, nom, role, statut, isVictime })
  * magistrat ; jamais de suppression ici (elle reste manuelle : la suppression
  * pose un tombstone client que le service ne sait pas poser).
  */
-export async function modifierMec(keys, { numero, nom, id, role, statut, isVictime }) {
+export async function modifierMec(keys, { numero, nom, id, nouveauNom, role, statut, isVictime }) {
   const cible = String(nom || '').trim()
   if (!cible && !id) throw new Error('Nom (ou id) du mis en cause requis')
   return mutate(keys, numero, (e) => {
@@ -1410,14 +1410,21 @@ export async function modifierMec(keys, { numero, nom, id, role, statut, isVicti
     const mec = (e.misEnCause || []).find((m) =>
       (id && Number(m.id) === Number(id)) || (norm && normalizeNom(m.nom) === norm))
     if (!mec) throw new Error(`Mis en cause introuvable : ${cible || id} — voir lire_dossier (section mec)`)
-    const avant = { role: mec.role, statut: mec.statut, isVictime: mec.isVictime }
+    const avant = { nom: mec.nom, role: mec.role, statut: mec.statut, isVictime: mec.isVictime }
+    if (nouveauNom !== undefined) {
+      const n = String(nouveauNom || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+      if (!n) throw new Error('nouveauNom vide')
+      const homonyme = (e.misEnCause || []).find((m) => m !== mec && normalizeNom(m.nom) === normalizeNom(n))
+      if (homonyme) throw new Error(`Un autre mis en cause porte déjà ce nom : ${homonyme.nom} (id ${homonyme.id})`)
+      mec.nom = n
+    }
     if (role !== undefined) mec.role = role ? String(role).slice(0, 120) : undefined
     if (statut !== undefined && String(statut).trim()) mec.statut = String(statut).slice(0, 60)
     if (isVictime !== undefined) {
       if (isVictime === true) mec.isVictime = true
       else delete mec.isVictime
     }
-    return { id: mec.id, nom: mec.nom, avant, apres: { role: mec.role, statut: mec.statut, isVictime: mec.isVictime } }
+    return { id: mec.id, nom: mec.nom, avant, apres: { nom: mec.nom, role: mec.role, statut: mec.statut, isVictime: mec.isVictime } }
   })
 }
 

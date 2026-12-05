@@ -586,13 +586,14 @@ const TOOLS = [
   },
   {
     name: 'modifier_mec',
-    description: 'Modifie un mis en cause EXISTANT (role, statut, isVictime) — cible par nom (rapprochement tolérant) ou par id. RÉSERVÉ à une instruction EXPLICITE du magistrat (« passe X en tête de réseau », « marque Y victime »). La suppression d\'un mis en cause reste manuelle (elle pose un marqueur de suppression côté client).',
+    description: 'Modifie un mis en cause EXISTANT (nom, role, statut, isVictime) — cible par nom (rapprochement tolérant) ou par id. nouveauNom RENOMME le mis en cause (correction d\'orthographe, identité complétée : « TOURBET Eddy ») ; refusé si un autre mis en cause du dossier porte déjà ce nom. RÉSERVÉ à une instruction EXPLICITE du magistrat (« passe X en tête de réseau », « marque Y victime », « corrige le nom de Z »). La suppression d\'un mis en cause reste manuelle (elle pose un marqueur de suppression côté client).',
     inputSchema: {
       type: 'object',
       properties: {
         numero: { type: 'string' },
         nom: { type: 'string', description: 'Nom du mis en cause à modifier' },
         id: { type: 'number', description: 'Ou son id exact' },
+        nouveauNom: { type: 'string', description: 'Nouveau nom du mis en cause (renommage)' },
         role: { type: 'string' },
         statut: { type: 'string' },
         isVictime: { type: 'boolean' },
