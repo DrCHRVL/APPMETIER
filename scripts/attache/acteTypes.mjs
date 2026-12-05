@@ -187,8 +187,19 @@ function addDuree(debut, n, unit) {
 export function deriveAutreActeFields(cfg, opts = {}) {
   const dureeUnit = cfg.dureeUnit === 'mois' ? 'mois' : 'jours'
   // Durée effective : la durée légale fixe prime ; sinon la valeur fournie
-  // (types à durée libre : captation en lieux publics).
-  const effectiveDuree = cfg.duree !== undefined ? String(cfg.duree) : String(opts.duree ?? '')
+  // (types à durée libre : captation en lieux publics). L'app ne stocke que
+  // des jours ou des mois : une durée légale en HEURES (IMSI interceptions :
+  // 48 h) est convertie en jours (÷24, arrondi au jour supérieur). Sans cette
+  // conversion, « 48 » était pris pour 48 JOURS et la date de fin — donc
+  // l'échéance légale affichée dans SIRAL — se trouvait fausse de ~46 jours.
+  let effectiveDuree
+  if (cfg.duree !== undefined) {
+    effectiveDuree = cfg.dureeUnit === 'heures'
+      ? String(Math.ceil(Number(cfg.duree) / 24))
+      : String(cfg.duree)
+  } else {
+    effectiveDuree = String(opts.duree ?? '')
+  }
   const maxProlongations = cfg.maxProlongations
 
   const pendingJld = opts.pendingJld === true && cfg.autorisation === 'JLD'

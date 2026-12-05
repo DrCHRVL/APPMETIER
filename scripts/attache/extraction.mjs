@@ -24,8 +24,17 @@ export async function extractTextByName(plain, name, { max = 200_000 } = {}) {
     if (res.ok) return { ok: true, ...bound(res.texte), source: res.source }
     return { ok: false, error: res.error, scanned: res.scanned }
   }
-  if (/\.(txt|html?|md|markdown|csv|json|eml)$/.test(lower)) {
+  if (/\.html?$/.test(lower)) {
+    // HTML : on retire les balises et on normalise les blancs.
     return { ok: true, ...bound(plain.toString('utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')) }
+  }
+  if (/\.(txt|md|markdown|csv|json|eml)$/.test(lower)) {
+    // Texte brut (dont CSV/JSON/Markdown) : on PRÉSERVE les sauts de ligne.
+    // L'ancienne branche commune avec le HTML écrasait tout `\s+` par une
+    // espace, aplatissant un CSV ou un JSON sur une seule ligne — illisible et
+    // impossible à exploiter ligne par ligne (citer feuille/ligne). On borne
+    // seulement la longueur.
+    return { ok: true, ...bound(plain.toString('utf8')) }
   }
   if (isOfficeExt(lower)) {
     const res = extractOfficeText(plain, lower)

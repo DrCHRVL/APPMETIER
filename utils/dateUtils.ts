@@ -34,9 +34,18 @@ export const DateUtils = {
    */
   getSignedDaysUntil: (target: Date | string, from: Date | string = new Date()): number => {
     try {
-      const t = typeof target === 'string' ? parseISO(target) : target;
-      const f = typeof from === 'string' ? parseISO(from) : from;
+      // Cloner avant de neutraliser l'heure pour ne pas muter la Date reçue.
+      const t = typeof target === 'string' ? parseISO(target) : new Date(target);
+      const f = typeof from === 'string' ? parseISO(from) : new Date(from);
       if (isNaN(t.getTime()) || isNaN(f.getTime())) return 0;
+      // Comparer des jours calendaires, pas des instants : une date à minuit
+      // comparée à « maintenant » (qui porte l'heure) faisait tronquer
+      // differenceInDays et sous-estimer d'un jour — un acte expirant demain,
+      // évalué cet après-midi, renvoyait 0 et l'alerte « expire dans 1 jour »
+      // ne partait jamais. On neutralise l'heure sur les deux bornes, comme
+      // getJoursRestantsAvantFinDP (instructionUtils.ts).
+      t.setHours(0, 0, 0, 0);
+      f.setHours(0, 0, 0, 0);
       return differenceInDays(t, f);
     } catch (error) {
       console.error('Error calculating signed days:', error);
