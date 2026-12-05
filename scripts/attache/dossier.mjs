@@ -1041,7 +1041,14 @@ async function mutate(keys, numero, fn) {
 /** Enregistre un nouvel acte. kind : ecoute | geolocalisation | autre. */
 export async function enregistrerActe(keys, { numero, kind, dateDebut, duree, dureeUnit, cible, objet, type, description, statut, datePose }) {
   return mutate(keys, numero, (e) => {
-    const id = Date.now()
+    // Id unique dans le dossier : Date.now() seul peut collisionner si deux
+    // actes sont créés dans la même milliseconde (application d'un lot de
+    // propositions), et collectionOf/modifierActe/acterProlongation résolvent
+    // un acte PAR SON ID — une collision ferait muter le mauvais acte. On
+    // garantit un id strictement supérieur à tout id déjà présent.
+    const maxId = [...(e.ecoutes || []), ...(e.geolocalisations || []), ...(e.actes || [])]
+      .reduce((m, a) => (typeof a.id === 'number' && a.id > m ? a.id : m), 0)
+    const id = Math.max(Date.now(), maxId + 1)
     const unit = dureeUnit === 'mois' ? 'mois' : 'jours'
     const debut = dateDebut || new Date().toISOString().slice(0, 10)
     const finDepuis = (depart) => {

@@ -123,9 +123,11 @@ const AUTH_PATTERNS = [
   /invalid api key/i,
   /authentication[_ ]error/i,
   /oauth token (has )?(expired|been revoked)/i,
-  /credit balance is too low/i,
   /unauthorized/i,
 ]
+// NB : « credit balance is too low » n'est PAS un refus d'authentification mais
+// un problème de quota/facturation (API) — le classer ici disait à tort à
+// l'utilisateur de recoller un jeton, ce qui ne résout rien. Volontairement exclu.
 
 /**
  * La sortie d'un run trahit-elle un refus d'authentification ?
