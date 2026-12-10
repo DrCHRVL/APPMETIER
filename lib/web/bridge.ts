@@ -66,24 +66,86 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
   }
 
   // ── Coffres chiffrés ──
-  async function vaultPull(name: string): Promise<unknown | null> {
+  //
+  // Chaque coffre porte un JETON de version (l'IV de son enveloppe, nouveau à
+  // chaque écriture). Le serveur est l'arbitre : une écriture qui ne s'appuie
+  // pas sur la version courante est refusée (409) — elle n'écrase plus rien.
+  //
+  // Deux surfaces :
+  //  - vaultGet / vaultPut : jeton EXPLICITE, pour le moteur de synchronisation
+  //    (utils/dataSync/engine) qui mémorise la dernière version serveur connue ;
+  //  - vaultPull / vaultPush : appels historiques (config, sauvegardes…). Le
+  //    jeton du dernier pull y est retenu et présenté au push suivant : même
+  //    ces écritures ne peuvent plus écraser une version qu'elles n'ont pas lue.
+
+  /** Jeton de la dernière version lue par vaultPull (null = coffre absent). */
+  const knownTokens = new Map<string, string | null>()
+
+  type VaultGetResult =
+    | { status: 'ok', payload: unknown, token: string | null }
+    | { status: 'unchanged', token: string }
+    | { status: 'missing' }
+
+  /** Lecture conditionnelle : `known` = jeton détenu → 'unchanged' si rien n'a bougé. */
+  async function vaultGet(name: string, known?: string | null): Promise<VaultGetResult> {
     try {
-      const res = await api(`/api/vaults/${encodeURIComponent(name)}`)
-      if (res.status === 404) { failedPulls.delete(name); return null }
+      const headers: Record<string, string> = {}
+      if (known) headers['if-none-match'] = `"${known}"`
+      const res = await api(`/api/vaults/${encodeURIComponent(name)}`, { headers })
+      if (res.status === 304 && known) { failedPulls.delete(name); return { status: 'unchanged', token: known } }
+      if (res.status === 404) { failedPulls.delete(name); return { status: 'missing' } }
       if (!res.ok) throw new NetworkError('Erreur serveur ' + res.status)
-      const { envelope } = await res.json()
-      const payload = await decryptJson(keyFor(name), envelope as CipherEnvelope)
+      const body = await res.json()
+      const envelope = body.envelope as CipherEnvelope & { receivedAt?: string }
+      const payload = await decryptJson(keyFor(name), envelope)
       failedPulls.delete(name)
-      return payload
+      return { status: 'ok', payload, token: body.token ?? envelope?.iv ?? envelope?.receivedAt ?? null }
     } catch (e) {
       // Toute lecture qui échoue marque le coffre, pas seulement les erreurs
       // réseau : une enveloppe illisible ou indéchiffrable (fichier serveur
       // corrompu, écriture interrompue) est sinon confondue avec un « serveur
-      // vide », et vaultPush l'écraserait par une fusion locale. Marqué ici,
-      // vaultPush refuse d'écrire tant qu'une relecture n'a pas confirmé l'état.
+      // vide ». Marqué ici, vaultPush refuse d'écrire tant qu'une relecture
+      // n'a pas confirmé l'état.
       failedPulls.add(name)
       throw e
     }
+  }
+
+  /**
+   * Écriture conditionnelle. `expected` : jeton de la version sur laquelle on
+   * s'appuie ; null = le coffre ne doit pas exister ; undefined = sans condition.
+   */
+  async function vaultPut(
+    name: string, payload: unknown, expected: string | null | undefined,
+    meta?: { savedAt?: string, savedBy?: string },
+  ): Promise<{ status: 'ok', token: string | null } | { status: 'conflict', token: string | null }> {
+    const envelope = await encryptJson(keyFor(name), payload, {
+      savedAt: meta?.savedAt || nowIso(),
+      savedBy: meta?.savedBy || me.username,
+    })
+    const headers: Record<string, string> = { 'content-type': 'application/json' }
+    if (typeof expected === 'string') headers['if-match'] = `"${expected}"`
+    else if (expected === null) headers['if-none-match'] = '*'
+    const res = await api(`/api/vaults/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(envelope),
+      timeoutMs: 60000,
+    })
+    if (res.status === 409) {
+      const body = await res.json().catch(() => ({}))
+      return { status: 'conflict', token: (body as { token?: string | null }).token ?? null }
+    }
+    if (!res.ok) throw new NetworkError('Écriture refusée (' + res.status + ')')
+    const body = await res.json().catch(() => ({}))
+    return { status: 'ok', token: (body as { token?: string | null }).token ?? envelope.iv ?? null }
+  }
+
+  async function vaultPull(name: string): Promise<unknown | null> {
+    const r = await vaultGet(name)
+    if (r.status === 'missing') { knownTokens.set(name, null); return null }
+    if (r.status === 'ok') { knownTokens.set(name, r.token); return r.payload }
+    return null
   }
 
   // Coffres dont la dernière lecture a ÉCHOUÉ (réseau) : tant qu'une relecture
@@ -94,11 +156,8 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
   /** Pull tolérant : null si absent OU injoignable (contrat globalSync). */
   async function vaultPullSoft(name: string): Promise<unknown | null> {
     try {
-      const payload = await vaultPull(name)
-      failedPulls.delete(name)
-      return payload
+      return await vaultPull(name)
     } catch {
-      failedPulls.add(name)
       return null
     }
   }
@@ -108,6 +167,7 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
       const probe = await api(`/api/vaults/${encodeURIComponent(name)}`)
       if (probe.status === 404) {
         failedPulls.delete(name) // réellement absent : écriture initiale sûre
+        knownTokens.set(name, null)
       } else {
         // Serveur joignable mais la relecture n'a PAS confirmé l'état : une
         // simple sonde ne déchiffre ni ne fusionne l'enveloppe. On garde donc
@@ -117,16 +177,17 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
         throw new NetworkError('Dernière lecture échouée — resynchronisation requise avant écriture')
       }
     }
-    const envelope = await encryptJson(keyFor(name), payload, {
-      savedAt: meta?.savedAt || nowIso(),
-      savedBy: meta?.savedBy || me.username,
-    })
-    const res = await api(`/api/vaults/${encodeURIComponent(name)}`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(envelope),
-    })
-    if (!res.ok) throw new NetworkError('Écriture refusée (' + res.status + ')')
+    // Écriture conditionnée à la version lue au dernier pull (s'il y en a eu).
+    const expected = knownTokens.has(name) ? knownTokens.get(name) : undefined
+    const r = await vaultPut(name, payload, expected, meta)
+    if (r.status === 'conflict') {
+      // Le coffre a bougé depuis notre lecture : on n'écrit rien. On oublie le
+      // jeton et on arme la garde — la prochaine écriture exigera une relecture.
+      knownTokens.delete(name)
+      failedPulls.add(name)
+      throw new NetworkError('Le serveur a changé depuis la dernière lecture — relecture requise')
+    }
+    knownTokens.set(name, r.token)
     return true
   }
 
@@ -434,6 +495,19 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
     },
     clearData: async (key1: unknown) => { await idb.del('kv', String(key1)); return true },
     getAllKeys: async () => idb.keys('kv'),
+
+    // ── Moteur de synchronisation (utils/dataSync/engine) ──
+    // Coffres à jeton explicite + mémoire de la « base » : dernière version
+    // serveur acceptée par ce poste, dans un magasin IndexedDB dédié (hors des
+    // sauvegardes locales du kv, qu'elle doublerait inutilement).
+    sync_vaultGet: async (name: unknown, known: unknown) =>
+      vaultGet(String(name), typeof known === 'string' ? known : null),
+    sync_vaultPut: async (name: unknown, payload: unknown, expected: unknown, meta?: unknown) =>
+      vaultPut(String(name), payload, typeof expected === 'string' || expected === null ? expected : undefined,
+        meta as { savedAt?: string, savedBy?: string } | undefined),
+    syncBase_get: async (name: unknown) => (await idb.get('syncbase', String(name))) ?? null,
+    syncBase_set: async (name: unknown, value: unknown) => { await idb.set('syncbase', String(name), value); return true },
+    syncBase_del: async (name: unknown) => { await idb.del('syncbase', String(name)); return true },
 
     // ── Sauvegardes locales (instantanés du kv complet) ──
     copyDataJson: async (backupFileName: unknown) => {

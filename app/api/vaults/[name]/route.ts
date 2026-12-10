@@ -4,11 +4,31 @@
  * Tous les accès sont cloisonnés dans l'espace du TJ actif de la session.
  */
 import { requireTjSession, handle, jsonResponse, findAccount, isTjAdmin, canInitializeTj } from '@/lib/server/auth'
-import { readVault, writeVault, deleteVault, isSafeName, appendLog, listVaults, withFileLock } from '@/lib/server/store'
+import { readVault, writeVault, deleteVault, isSafeName, appendLog, listVaults, withFileLock, vaultToken, VaultConflictError } from '@/lib/server/store'
 
 export const dynamic = 'force-dynamic'
 
 const ESCROW_VAULT = 'escrow-keys'
+
+/** Valeur d'un en-tête If-Match / If-None-Match (« "jeton" » ou « * »). */
+function etagOf(header: string | null): string | null {
+  if (!header) return null
+  const v = header.trim()
+  return v === '*' ? '*' : v.replace(/^W\//, '').replace(/^"|"$/g, '')
+}
+
+/**
+ * Condition d'écriture déclarée par le client :
+ *   If-Match: "<jeton>"  → n'écrire que si le coffre est toujours à ce jeton ;
+ *   If-None-Match: *     → n'écrire que si le coffre n'existe pas encore ;
+ *   rien                 → écriture inconditionnelle (anciens clients).
+ */
+function expectedOf(req: Request): { expected?: string | null } {
+  const ifMatch = etagOf(req.headers.get('if-match'))
+  if (ifMatch && ifMatch !== '*') return { expected: ifMatch }
+  if (etagOf(req.headers.get('if-none-match')) === '*') return { expected: null }
+  return {}
+}
 
 export async function GET(req: Request, { params }: { params: { name: string } }) {
   return handle(async () => {
@@ -34,7 +54,13 @@ export async function GET(req: Request, { params }: { params: { name: string } }
     }
     const envelope = readVault(session.tj, params.name)
     if (!envelope) return jsonResponse({ exists: false }, { status: 404 })
-    return jsonResponse({ exists: true, envelope })
+    // Relecture conditionnelle : le client présente le jeton de la version
+    // qu'il détient ; inchangé → 304 sans corps (ni transfert ni déchiffrement).
+    const token = vaultToken(envelope)
+    if (token && etagOf(req.headers.get('if-none-match')) === token) {
+      return new Response(null, { status: 304, headers: { etag: `"${token}"` } })
+    }
+    return jsonResponse({ exists: true, envelope, token }, { headers: token ? { etag: `"${token}"` } : {} })
   })
 }
 
@@ -105,17 +131,25 @@ export async function PUT(req: Request, { params }: { params: { name: string } }
     // Mon trousseau : contrôle du « premier trousseau » ET écriture sous un même
     // verrou par TJ — deux initialisations simultanées d'un TJ vierge (admin
     // local et administrateur général) ne peuvent pas créer deux jeux de clés.
-    const ecrire = () => writeVault(session.tj, params.name, envelope, session.u)
-    const resultat = access && access[1] === 'keyring' && access[2] === session.u
-      ? await withFileLock(`init:${session.tj}`, async () => {
-        const refus = controlePremierTrousseau(session, params.name)
-        return refus || ecrire()
-      })
-      : await ecrire()
+    const ecrire = () => writeVault(session.tj, params.name, envelope, session.u, expectedOf(req))
+    let resultat: Response | { version: string, token: string | null }
+    try {
+      resultat = access && access[1] === 'keyring' && access[2] === session.u
+        ? await withFileLock(`init:${session.tj}`, async () => {
+          const refus = controlePremierTrousseau(session, params.name)
+          return refus || ecrire()
+        })
+        : await ecrire()
+    } catch (e) {
+      if (e instanceof VaultConflictError) {
+        return jsonResponse({ error: e.message, conflict: true, token: e.current }, { status: 409 })
+      }
+      throw e
+    }
     if (resultat instanceof Response) return resultat
-    const { version } = resultat
+    const { version, token } = resultat
     await appendLog('audit.jsonl', { timestamp: new Date().toISOString(), user: session.u, action: 'vault.write', details: { tj: session.tj, vault: params.name, version } })
-    return jsonResponse({ ok: true, version })
+    return jsonResponse({ ok: true, version, token })
   })
 }
 

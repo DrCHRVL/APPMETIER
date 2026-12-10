@@ -1,11 +1,13 @@
 /**
  * SIRAL — stockage local navigateur (IndexedDB) : cache de travail
- * hors-ligne. Trois magasins : kv (données), files (fichiers texte locaux),
- * backups (sauvegardes locales du kv complet).
+ * hors-ligne. Magasins : kv (données), files (fichiers texte locaux),
+ * backups (sauvegardes locales du kv complet), handles (dossiers locaux),
+ * syncbase (dernière version serveur connue de chaque coffre, cf. moteur de
+ * synchronisation).
  */
 
 const DB_NAME = 'siral-local'
-const DB_VERSION = 2
+const DB_VERSION = 3
 
 // Cloisonnement par TJ : chaque tribunal a SA base IndexedDB. Le TJ par
 // défaut conserve le nom historique (aucune perte du cache existant) ; les
@@ -40,6 +42,8 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('backups')) db.createObjectStore('backups')
       // v2 : poignées de dossiers locaux (File System Access) + copies en attente
       if (!db.objectStoreNames.contains('handles')) db.createObjectStore('handles')
+      // v3 : base de synchronisation (version serveur de référence par coffre)
+      if (!db.objectStoreNames.contains('syncbase')) db.createObjectStore('syncbase')
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)

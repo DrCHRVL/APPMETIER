@@ -227,7 +227,6 @@ export const MindmapPage: React.FC<MindmapPageProps> = ({
     cartographieContributionsSyncService.start();
     return () => {
       cartographieOverlaySyncService.stop();
-      CartographieConfigManager.stop();
       cartographieContributionsSyncService.stop();
     };
   }, []);

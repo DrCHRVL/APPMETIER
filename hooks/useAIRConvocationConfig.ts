@@ -24,9 +24,9 @@ export const useAIRConvocationConfig = () => {
     const unsubscribe = AIRConfigManager.subscribe(c => {
       if (mounted) setConfig(c);
     });
-    // Récupère les ajustements des collègues (pull initial + sync périodique).
+    // Récupère les ajustements des collègues (la synchro périodique suit via le moteur).
     AIRConfigManager.start();
-    return () => { mounted = false; unsubscribe(); AIRConfigManager.stop(); };
+    return () => { mounted = false; unsubscribe(); };
   }, []);
 
   const update = useCallback(

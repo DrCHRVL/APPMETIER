@@ -36,14 +36,18 @@ import {
   type MecScoreBoost,
   type TagZoneAssignment,
 } from '@/stores/useCartographieOverlayStore';
-import {
-  buildMetadata,
-  emitSyncCompleted,
-  getCurrentUserInfo,
-} from './globalSyncCommon';
+import { emitSyncCompleted } from './globalSyncCommon';
+import { syncEngine } from './engine/SyncEngine';
+import { withMetadata } from './engine/localStore';
+import type { Merge3Options } from './engine/merge3';
 
 const PUSH_DEBOUNCE_MS = 1500;
-const PERIODIC_SYNC_MS = 60_000;
+const CHANNEL = 'cartographie';
+
+// Identité des éléments : id, sauf bonus et camps (un par MEC) et zones (une par tag).
+const MERGE: Merge3Options = {
+  arrayKeys: { mecScoreBoosts: 'mecId', mecCamps: 'mecId', tagZones: 'tag' },
+};
 
 interface WithIdAndUpdated { id: string; updatedAt?: number; createdAt?: number }
 
@@ -131,17 +135,6 @@ function tombstonesFromWire(list: CartographieTombstone[] | undefined): Cartogra
 
 export class CartographieOverlaySyncService {
   private static instance: CartographieOverlaySyncService;
-  private pushTimer: ReturnType<typeof setTimeout> | null = null;
-  private periodicTimer: ReturnType<typeof setInterval> | null = null;
-  private inFlight: Promise<void> | null = null;
-  private serverVersion = 0;
-  private dirty = false;
-  private initialized = false;
-  /** Incrémenté à chaque mutation du store. Permet de savoir si une
-   *  modification est arrivée pendant un cycle de sync (donc absente du
-   *  snapshot poussé) : dans ce cas on garde `dirty` pour la pousser au
-   *  cycle suivant au lieu de la perdre. */
-  private mutationSeq = 0;
 
   static getInstance(): CartographieOverlaySyncService {
     if (!CartographieOverlaySyncService.instance) {
@@ -151,284 +144,204 @@ export class CartographieOverlaySyncService {
   }
 
   /**
-   * À appeler une fois (dans le composant racine du module Cartographie) :
-   * branche le listener du store pour déclencher des pushs après chaque
-   * mutation, et lance la première sync.
+   * Canal du moteur de synchronisation (coffre `cartographie`). La copie de
+   * travail est le store en mémoire : lecture et écriture immédiates, aucune
+   * édition ne s'intercale entre elles.
    */
+  private register(): void {
+    if (syncEngine.has(CHANNEL)) return;
+    syncEngine.register<MergedSnapshot>({
+      id: CHANNEL,
+      label: 'Cartographie',
+      vault: () => 'cartographie',
+      prepare: async () => { pruneCartographieTombstones(); },
+      read: async () => stripSynthetic(snapshotLocal()),
+      write: async (value) => {
+        useCartographieOverlayStore.getState().applyServerSnapshot(value);
+        try {
+          await forceFlushCartographieOverlay();
+        } catch (err) {
+          console.error('CartographieSync: écriture locale après fusion échouée', err);
+        }
+      },
+      decode: (p) => stripSynthetic(serverFileToSnapshot((p || {}) as CartographieOverlaySyncFile)),
+      encode: (v, prev) => withMetadata({
+        pinnedMecIds: v.pinnedMecIds,
+        mecsExNihilo: v.mecsExNihilo,
+        dossiersExNihilo: v.dossiersExNihilo,
+        liensRenseignement: v.liensRenseignement,
+        clusterAnnotations: v.clusterAnnotations,
+        mecScoreBoosts: v.mecScoreBoosts,
+        mecCamps: v.mecCamps,
+        tagZones: v.tagZones,
+        deletedMecExNihiloIds: tombstonesToWire(v.deletedMecExNihiloIds),
+        deletedDossierExNihiloIds: tombstonesToWire(v.deletedDossierExNihiloIds),
+        deletedLienIds: tombstonesToWire(v.deletedLienIds),
+        deletedClusterAnnotationIds: tombstonesToWire(v.deletedClusterAnnotationIds),
+        deletedMecScoreBoostIds: tombstonesToWire(v.deletedMecScoreBoostIds),
+        deletedMecCampIds: tombstonesToWire(v.deletedMecCampIds),
+        deletedTagZones: tombstonesToWire(v.deletedTagZones),
+        deletedPinnedMecIds: tombstonesToWire(v.deletedPinnedMecIds),
+      }, prev),
+      normalize: applyTombstones,
+      bootstrap: (l, s) => mergeLegacy(withSynthetic(l), withSynthetic(s)),
+      merge: MERGE,
+      // pas de scope dédié pour l'instant — réutilise le scope existant
+      afterApply: () => emitSyncCompleted('audience'),
+    });
+  }
+
   start(): void {
+    this.register();
     registerCartographieOverlayMutationListener(() => this.schedulePush());
-    this.startPeriodic();
-    this.sync().catch(err => console.error('CartographieSync.initial', err));
+    void this.sync();
   }
 
   stop(): void {
     registerCartographieOverlayMutationListener(null);
-    this.stopPeriodic();
   }
 
-  startPeriodic(): void {
-    if (this.periodicTimer) return;
-    this.periodicTimer = setInterval(() => {
-      this.sync().catch(err => console.error('CartographieSync.periodic', err));
-    }, PERIODIC_SYNC_MS);
-  }
-
-  stopPeriodic(): void {
-    if (this.periodicTimer) {
-      clearInterval(this.periodicTimer);
-      this.periodicTimer = null;
-    }
-  }
-
-  /** N'éteint le drapeau `dirty` que si aucune mutation n'est arrivée depuis
-   *  la constitution du snapshot poussé. */
-  private clearDirtyIfUntouched(seqAtMerge: number): void {
-    if (this.mutationSeq === seqAtMerge) this.dirty = false;
-  }
+  /** Le moteur assure la synchronisation périodique de tous les canaux. */
+  startPeriodic(): void { this.register(); }
+  stopPeriodic(): void { /* cycle global du moteur */ }
 
   schedulePush(): void {
-    this.mutationSeq++;
-    this.dirty = true;
-    if (!isCartographieSyncAvailable()) return;
-    if (this.pushTimer) clearTimeout(this.pushTimer);
-    this.pushTimer = setTimeout(() => {
-      this.pushTimer = null;
-      this.sync().catch(err => console.error('CartographieSync.schedulePush', err));
-    }, PUSH_DEBOUNCE_MS);
+    this.register();
+    syncEngine.schedule(CHANNEL, PUSH_DEBOUNCE_MS);
   }
 
   async flushPending(): Promise<void> {
-    if (this.pushTimer) {
-      clearTimeout(this.pushTimer);
-      this.pushTimer = null;
-      await this.sync();
-    } else if (this.inFlight) {
-      await this.inFlight;
-    }
+    await syncEngine.flush(CHANNEL);
   }
 
   async sync(): Promise<void> {
-    if (!isCartographieSyncAvailable()) return;
-    if (this.inFlight) {
-      // Une sync est déjà en vol : elle a lu l'état local AVANT notre mutation
-      // et ne la poussera donc pas. On attend qu'elle finisse, puis on relance
-      // un cycle complet si le store est encore sale — sinon la modification
-      // restait en local jusqu'à la sync périodique (60 s).
-      await this.inFlight;
-      if (!this.dirty) return;
-      if (this.inFlight) { await this.inFlight; return; }
-    }
-    this.inFlight = this.performSync().finally(() => {
-      this.inFlight = null;
-    });
-    await this.inFlight;
+    this.register();
+    await syncEngine.sync(CHANNEL);
   }
 
   isInitialized(): boolean {
-    return this.initialized;
-  }
-
-  // ─── Implémentation ────────────────────────────────────────────────────────
-
-  private async performSync(): Promise<void> {
-    try {
-      // 1. Pruner les tombstones expirés avant de pousser, pour éviter de
-      //    faire grossir le fichier serveur indéfiniment.
-      pruneCartographieTombstones();
-
-      // 2. Pull serveur. ATTENTION : l'état local doit être lu APRÈS le pull,
-      //    jamais avant. Lu avant, une modification faite pendant le pull
-      //    n'était pas dans le snapshot mergé, et applyServerSnapshot la
-      //    remplaçait par la valeur serveur — l'utilisateur voyait sa saisie
-      //    revenir à la valeur précédente une à deux secondes après avoir
-      //    cliqué « Enregistrer », et rien n'était poussé.
-      const serverFile = await this.pullServer();
-
-      this.serverVersion = serverFile?.version ?? 0;
-
-      // 3. Merge intelligent côté entités + tombstones. Le snapshot local, le
-      //    merge et son application au store sont synchrones : aucune mutation
-      //    ne peut s'y intercaler.
-      const local = this.snapshotLocal();
-      const mutationsAtMerge = this.mutationSeq;
-      const merged = this.merge(local, serverFile);
-
-      // 4. Si le merge change l'état local, on l'applique au store et on
-      //    persiste *immédiatement* sur disque (force flush) : applyServerSnapshot
-      //    ne marque PAS dirty (sinon l'utilisateur verrait "Enregistrer*"
-      //    juste après l'ouverture du module sans avoir rien modifié).
-      const localChanged = !this.snapshotsEqual(local, merged);
-      if (localChanged) {
-        useCartographieOverlayStore.getState().applyServerSnapshot(merged);
-        try {
-          await forceFlushCartographieOverlay();
-        } catch (err) {
-          console.error('CartographieSync: forceFlush after merge failed', err);
-        }
-        emitSyncCompleted('audience'); // pas de scope dédié pour l'instant — réutilise le scope existant
-      }
-
-      // 5. Décider du push : `dirty` (mutation locale) OU le merge a
-      //    introduit du nouveau côté serveur depuis le snapshot serveur.
-      const needsPush = !serverFile
-        || this.dirty
-        || !this.snapshotsEqual(merged, this.serverFileToSnapshot(serverFile));
-
-      if (needsPush) {
-        const user = await getCurrentUserInfo();
-        const payload: CartographieOverlaySyncFile = {
-          ...buildMetadata(this.serverVersion, user),
-          pinnedMecIds: merged.pinnedMecIds,
-          mecsExNihilo: merged.mecsExNihilo,
-          dossiersExNihilo: merged.dossiersExNihilo,
-          liensRenseignement: merged.liensRenseignement,
-          clusterAnnotations: merged.clusterAnnotations,
-          mecScoreBoosts: merged.mecScoreBoosts,
-          mecCamps: merged.mecCamps,
-          tagZones: merged.tagZones,
-          deletedMecExNihiloIds: tombstonesToWire(merged.deletedMecExNihiloIds),
-          deletedDossierExNihiloIds: tombstonesToWire(merged.deletedDossierExNihiloIds),
-          deletedLienIds: tombstonesToWire(merged.deletedLienIds),
-          deletedClusterAnnotationIds: tombstonesToWire(merged.deletedClusterAnnotationIds),
-          deletedMecScoreBoostIds: tombstonesToWire(merged.deletedMecScoreBoostIds),
-          deletedMecCampIds: tombstonesToWire(merged.deletedMecCampIds),
-          deletedTagZones: tombstonesToWire(merged.deletedTagZones),
-          deletedPinnedMecIds: tombstonesToWire(merged.deletedPinnedMecIds),
-        };
-        const ok = await this.pushServer(payload);
-        if (ok) {
-          this.serverVersion = payload.version;
-          this.clearDirtyIfUntouched(mutationsAtMerge);
-        }
-      } else {
-        this.clearDirtyIfUntouched(mutationsAtMerge);
-      }
-
-      this.initialized = true;
-    } catch (error) {
-      console.error('❌ CartographieSync: sync échouée', error);
-    }
-  }
-
-  private snapshotLocal(): LocalSnapshot {
-    const s = useCartographieOverlayStore.getState();
-    return {
-      pinnedMecIds: s.pinnedMecIds,
-      mecsExNihilo: s.mecsExNihilo,
-      dossiersExNihilo: s.dossiersExNihilo,
-      liensRenseignement: s.liensRenseignement,
-      clusterAnnotations: s.clusterAnnotations,
-      mecScoreBoosts: s.mecScoreBoosts.map(b => ({ ...b, id: b.mecId })),
-      mecCamps: (s.mecCamps || []).map(c => ({ ...c, id: c.mecId })),
-      tagZones: s.tagZones || [],
-      deletedMecExNihiloIds: s.deletedMecExNihiloIds || [],
-      deletedDossierExNihiloIds: s.deletedDossierExNihiloIds || [],
-      deletedLienIds: s.deletedLienIds || [],
-      deletedClusterAnnotationIds: s.deletedClusterAnnotationIds || [],
-      deletedMecScoreBoostIds: s.deletedMecScoreBoostIds || [],
-      deletedMecCampIds: s.deletedMecCampIds || [],
-      deletedTagZones: s.deletedTagZones || [],
-      deletedPinnedMecIds: s.deletedPinnedMecIds || [],
-    };
-  }
-
-  private serverFileToSnapshot(file: CartographieOverlaySyncFile): LocalSnapshot {
-    return {
-      pinnedMecIds: file.pinnedMecIds || [],
-      mecsExNihilo: (file.mecsExNihilo || []) as MecExNihilo[],
-      dossiersExNihilo: (file.dossiersExNihilo || []) as DossierExNihilo[],
-      liensRenseignement: (file.liensRenseignement || []) as LienRenseignement[],
-      clusterAnnotations: (file.clusterAnnotations || []) as ClusterAnnotation[],
-      mecScoreBoosts: ((file.mecScoreBoosts || []) as MecScoreBoost[])
-        .map(b => ({ ...b, id: b.mecId })),
-      mecCamps: ((file.mecCamps || []) as MecCampAssignment[])
-        .map(c => ({ ...c, id: c.mecId })),
-      tagZones: (file.tagZones || []) as TagZoneAssignment[],
-      deletedMecExNihiloIds: tombstonesFromWire(file.deletedMecExNihiloIds),
-      deletedDossierExNihiloIds: tombstonesFromWire(file.deletedDossierExNihiloIds),
-      deletedLienIds: tombstonesFromWire(file.deletedLienIds),
-      deletedClusterAnnotationIds: tombstonesFromWire(file.deletedClusterAnnotationIds),
-      deletedMecScoreBoostIds: tombstonesFromWire(file.deletedMecScoreBoostIds),
-      deletedMecCampIds: tombstonesFromWire(file.deletedMecCampIds),
-      deletedTagZones: tombstonesFromWire(file.deletedTagZones),
-      deletedPinnedMecIds: tombstonesFromWire(file.deletedPinnedMecIds),
-    };
-  }
-
-  private merge(local: LocalSnapshot, serverFile: CartographieOverlaySyncFile | null): MergedSnapshot {
-    const server = serverFile ? this.serverFileToSnapshot(serverFile) : emptySnapshot();
-
-    // Tombstones d'abord : leur union est la base pour filtrer les entités.
-    const deletedMec = mergeTombstones(local.deletedMecExNihiloIds, serverFile?.deletedMecExNihiloIds);
-    const deletedDossier = mergeTombstones(local.deletedDossierExNihiloIds, serverFile?.deletedDossierExNihiloIds);
-    const deletedLien = mergeTombstones(local.deletedLienIds, serverFile?.deletedLienIds);
-    const deletedCluster = mergeTombstones(local.deletedClusterAnnotationIds, serverFile?.deletedClusterAnnotationIds);
-    const deletedBoost = mergeTombstones(local.deletedMecScoreBoostIds, serverFile?.deletedMecScoreBoostIds);
-    const deletedCamp = mergeTombstones(local.deletedMecCampIds, serverFile?.deletedMecCampIds);
-    const deletedTagZone = mergeTombstones(local.deletedTagZones, serverFile?.deletedTagZones);
-    const deletedPinned = mergeTombstones(local.deletedPinnedMecIds, serverFile?.deletedPinnedMecIds);
-
-    // Pinned : union des deux ensembles, moins les ids présents dans les
-    // tombstones. Le re-pinnage côté store retire l'id des tombstones, donc
-    // une nouvelle épingle survit au merge.
-    const pinnedTombSet = new Set(deletedPinned.map(t => t.id));
-    const pinnedUnion = Array.from(new Set([...(local.pinnedMecIds || []), ...(server.pinnedMecIds || [])]));
-    const mergedPinned = pinnedUnion.filter(id => !pinnedTombSet.has(id));
-
-    return {
-      pinnedMecIds: mergedPinned,
-      mecsExNihilo: mergeWithTombstones(local.mecsExNihilo, server.mecsExNihilo, deletedMec),
-      dossiersExNihilo: mergeWithTombstones(local.dossiersExNihilo, server.dossiersExNihilo, deletedDossier),
-      liensRenseignement: mergeWithTombstones(local.liensRenseignement, server.liensRenseignement, deletedLien),
-      clusterAnnotations: mergeWithTombstones(local.clusterAnnotations, server.clusterAnnotations, deletedCluster),
-      // mecScoreBoosts : key = mecId. On a synthétisé `id = mecId` plus haut
-      // pour réutiliser le même algo de merge.
-      mecScoreBoosts: mergeWithTombstones(local.mecScoreBoosts, server.mecScoreBoosts, deletedBoost)
-        .map((b: MecScoreBoost & { id: string }) => {
-          const { id: _id, ...rest } = b;
-          void _id;
-          return rest as MecScoreBoost;
-        }),
-      // mecCamps : même mécanique (key = mecId, id synthétique pour le merge).
-      mecCamps: mergeWithTombstones(local.mecCamps, server.mecCamps, deletedCamp)
-        .map((c: MecCampAssignment & { id: string }) => {
-          const { id: _id, ...rest } = c;
-          void _id;
-          return rest as MecCampAssignment;
-        }),
-      // tagZones : key = tag, last-write-wins via updatedAt + tombstones par
-      // tag pour que la suppression d'une assignation se propage entre postes.
-      tagZones: mergeTagZones(local.tagZones, server.tagZones, deletedTagZone),
-      deletedMecExNihiloIds: deletedMec,
-      deletedDossierExNihiloIds: deletedDossier,
-      deletedLienIds: deletedLien,
-      deletedClusterAnnotationIds: deletedCluster,
-      deletedMecScoreBoostIds: deletedBoost,
-      deletedMecCampIds: deletedCamp,
-      deletedTagZones: deletedTagZone,
-      deletedPinnedMecIds: deletedPinned,
-    };
-  }
-
-  private snapshotsEqual(
-    a: LocalSnapshot | MergedSnapshot,
-    b: LocalSnapshot | MergedSnapshot,
-  ): boolean {
-    return canonicalSnapshot(a) === canonicalSnapshot(b);
-  }
-
-  private async pullServer(): Promise<CartographieOverlaySyncFile | null> {
-    if (!window.siralBridge?.globalSync_pullCartographie) return null;
-    return (await window.siralBridge.globalSync_pullCartographie()) || null;
-  }
-
-  private async pushServer(payload: CartographieOverlaySyncFile): Promise<boolean> {
-    if (!window.siralBridge?.globalSync_pushCartographie) return false;
-    return await window.siralBridge.globalSync_pushCartographie(payload);
+    return !!syncEngine.getChannelStatus(CHANNEL)?.lastSyncedAt;
   }
 }
 
-// ─── Types internes ──────────────────────────────────────────────────────────
+function snapshotLocal(): LocalSnapshot {
+  const s = useCartographieOverlayStore.getState();
+  return {
+    pinnedMecIds: s.pinnedMecIds,
+    mecsExNihilo: s.mecsExNihilo,
+    dossiersExNihilo: s.dossiersExNihilo,
+    liensRenseignement: s.liensRenseignement,
+    clusterAnnotations: s.clusterAnnotations,
+    mecScoreBoosts: s.mecScoreBoosts.map(b => ({ ...b, id: b.mecId })),
+    mecCamps: (s.mecCamps || []).map(c => ({ ...c, id: c.mecId })),
+    tagZones: s.tagZones || [],
+    deletedMecExNihiloIds: s.deletedMecExNihiloIds || [],
+    deletedDossierExNihiloIds: s.deletedDossierExNihiloIds || [],
+    deletedLienIds: s.deletedLienIds || [],
+    deletedClusterAnnotationIds: s.deletedClusterAnnotationIds || [],
+    deletedMecScoreBoostIds: s.deletedMecScoreBoostIds || [],
+    deletedMecCampIds: s.deletedMecCampIds || [],
+    deletedTagZones: s.deletedTagZones || [],
+    deletedPinnedMecIds: s.deletedPinnedMecIds || [],
+  };
+}
+
+function serverFileToSnapshot(file: CartographieOverlaySyncFile): LocalSnapshot {
+  return {
+    pinnedMecIds: file.pinnedMecIds || [],
+    mecsExNihilo: (file.mecsExNihilo || []) as MecExNihilo[],
+    dossiersExNihilo: (file.dossiersExNihilo || []) as DossierExNihilo[],
+    liensRenseignement: (file.liensRenseignement || []) as LienRenseignement[],
+    clusterAnnotations: (file.clusterAnnotations || []) as ClusterAnnotation[],
+    mecScoreBoosts: ((file.mecScoreBoosts || []) as MecScoreBoost[]).map(b => ({ ...b, id: b.mecId })),
+    mecCamps: ((file.mecCamps || []) as MecCampAssignment[]).map(c => ({ ...c, id: c.mecId })),
+    tagZones: (file.tagZones || []) as TagZoneAssignment[],
+    deletedMecExNihiloIds: tombstonesFromWire(file.deletedMecExNihiloIds),
+    deletedDossierExNihiloIds: tombstonesFromWire(file.deletedDossierExNihiloIds),
+    deletedLienIds: tombstonesFromWire(file.deletedLienIds),
+    deletedClusterAnnotationIds: tombstonesFromWire(file.deletedClusterAnnotationIds),
+    deletedMecScoreBoostIds: tombstonesFromWire(file.deletedMecScoreBoostIds),
+    deletedMecCampIds: tombstonesFromWire(file.deletedMecCampIds),
+    deletedTagZones: tombstonesFromWire(file.deletedTagZones),
+    deletedPinnedMecIds: tombstonesFromWire(file.deletedPinnedMecIds),
+  };
+}
+
+/** Retire l'`id` synthétique (= mecId) des bonus et camps. */
+function stripSynthetic(s: LocalSnapshot): MergedSnapshot {
+  const strip = <T extends { id?: string }>(arr: T[]) => arr.map(({ id: _id, ...rest }) => { void _id; return rest; });
+  return {
+    ...s,
+    mecScoreBoosts: strip(s.mecScoreBoosts) as MecScoreBoost[],
+    mecCamps: strip(s.mecCamps) as MecCampAssignment[],
+  };
+}
+
+function withSynthetic(s: MergedSnapshot): LocalSnapshot {
+  return {
+    ...s,
+    mecScoreBoosts: s.mecScoreBoosts.map(b => ({ ...b, id: b.mecId })),
+    mecCamps: s.mecCamps.map(c => ({ ...c, id: c.mecId })),
+  };
+}
+
+/**
+ * Applique les vestiges de suppression : une entité supprimée (vestige plus
+ * récent que sa dernière modification) disparaît, sur quelque poste qu'elle
+ * ait été modifiée entre-temps.
+ */
+function applyTombstones(v: MergedSnapshot): MergedSnapshot {
+  const l = withSynthetic(v);
+  const keep = <T extends WithIdAndUpdated>(arr: T[], tombs: CartographieTombstoneEntry[]) =>
+    mergeWithTombstones(arr, [], tombs.map(t => ({ id: t.id, deletedAt: t.deletedAt })));
+  const pinnedDead = new Set(v.deletedPinnedMecIds.map(t => t.id));
+  const tagDead = new Map(v.deletedTagZones.map(t => [t.id, t.deletedAt]));
+  return stripSynthetic({
+    ...l,
+    pinnedMecIds: v.pinnedMecIds.filter(id => !pinnedDead.has(id)),
+    mecsExNihilo: keep(l.mecsExNihilo, v.deletedMecExNihiloIds),
+    dossiersExNihilo: keep(l.dossiersExNihilo, v.deletedDossierExNihiloIds),
+    liensRenseignement: keep(l.liensRenseignement, v.deletedLienIds),
+    clusterAnnotations: keep(l.clusterAnnotations, v.deletedClusterAnnotationIds),
+    mecScoreBoosts: keep(l.mecScoreBoosts, v.deletedMecScoreBoostIds),
+    mecCamps: keep(l.mecCamps, v.deletedMecCampIds),
+    tagZones: v.tagZones.filter(z => { const ts = tagDead.get(z.tag); return ts === undefined || ts < (z.updatedAt || 0); }),
+  });
+}
+
+/** Premier passage d'un poste : arbitrage historique (horodatages + vestiges). */
+function mergeLegacy(local: LocalSnapshot, server: LocalSnapshot): MergedSnapshot {
+  const deletedMec = mergeTombstones(local.deletedMecExNihiloIds, tombstonesToWire(server.deletedMecExNihiloIds));
+  const deletedDossier = mergeTombstones(local.deletedDossierExNihiloIds, tombstonesToWire(server.deletedDossierExNihiloIds));
+  const deletedLien = mergeTombstones(local.deletedLienIds, tombstonesToWire(server.deletedLienIds));
+  const deletedCluster = mergeTombstones(local.deletedClusterAnnotationIds, tombstonesToWire(server.deletedClusterAnnotationIds));
+  const deletedBoost = mergeTombstones(local.deletedMecScoreBoostIds, tombstonesToWire(server.deletedMecScoreBoostIds));
+  const deletedCamp = mergeTombstones(local.deletedMecCampIds, tombstonesToWire(server.deletedMecCampIds));
+  const deletedTagZone = mergeTombstones(local.deletedTagZones, tombstonesToWire(server.deletedTagZones));
+  const deletedPinned = mergeTombstones(local.deletedPinnedMecIds, tombstonesToWire(server.deletedPinnedMecIds));
+
+  const pinnedTombSet = new Set(deletedPinned.map(t => t.id));
+  const pinnedUnion = Array.from(new Set([...(local.pinnedMecIds || []), ...(server.pinnedMecIds || [])]));
+
+  return stripSynthetic({
+    pinnedMecIds: pinnedUnion.filter(id => !pinnedTombSet.has(id)),
+    mecsExNihilo: mergeWithTombstones(local.mecsExNihilo, server.mecsExNihilo, deletedMec),
+    dossiersExNihilo: mergeWithTombstones(local.dossiersExNihilo, server.dossiersExNihilo, deletedDossier),
+    liensRenseignement: mergeWithTombstones(local.liensRenseignement, server.liensRenseignement, deletedLien),
+    clusterAnnotations: mergeWithTombstones(local.clusterAnnotations, server.clusterAnnotations, deletedCluster),
+    mecScoreBoosts: mergeWithTombstones(local.mecScoreBoosts, server.mecScoreBoosts, deletedBoost),
+    mecCamps: mergeWithTombstones(local.mecCamps, server.mecCamps, deletedCamp),
+    tagZones: mergeTagZones(local.tagZones, server.tagZones, deletedTagZone),
+    deletedMecExNihiloIds: deletedMec,
+    deletedDossierExNihiloIds: deletedDossier,
+    deletedLienIds: deletedLien,
+    deletedClusterAnnotationIds: deletedCluster,
+    deletedMecScoreBoostIds: deletedBoost,
+    deletedMecCampIds: deletedCamp,
+    deletedTagZones: deletedTagZone,
+    deletedPinnedMecIds: deletedPinned,
+  });
+}
 
 interface LocalSnapshot {
   pinnedMecIds: string[];
@@ -456,72 +369,7 @@ type MergedSnapshot = Omit<LocalSnapshot, 'mecScoreBoosts' | 'mecCamps'> & {
   mecCamps: MecCampAssignment[];
 };
 
-function emptySnapshot(): LocalSnapshot {
-  return {
-    pinnedMecIds: [],
-    mecsExNihilo: [],
-    dossiersExNihilo: [],
-    liensRenseignement: [],
-    clusterAnnotations: [],
-    mecScoreBoosts: [],
-    mecCamps: [],
-    tagZones: [],
-    deletedMecExNihiloIds: [],
-    deletedDossierExNihiloIds: [],
-    deletedLienIds: [],
-    deletedClusterAnnotationIds: [],
-    deletedMecScoreBoostIds: [],
-    deletedMecCampIds: [],
-    deletedTagZones: [],
-    deletedPinnedMecIds: [],
-  };
-}
 
-/**
- * Sérialise un snapshot de manière déterministe pour comparaison d'égalité.
- *
- * Les comparaisons naïves via JSON.stringify produisent des faux positifs
- * "localChanged" pour deux raisons subtiles :
- *   1. `mecScoreBoosts` a un champ `id` synthétique côté LocalSnapshot
- *      (= mecId), strippé côté MergedSnapshot — donc les deux ne stringify
- *      jamais à la même chose même quand les données sont identiques.
- *   2. L'ordre des entrées dans les listes peut varier entre local et serveur
- *      (deux postes peuvent stocker les mêmes entités dans un ordre différent).
- *
- * On normalise donc en triant chaque liste par son identifiant naturel et
- * en strippant les champs synthétiques, avant le stringify final.
- */
-function canonicalSnapshot(s: LocalSnapshot | MergedSnapshot): string {
-  const stripId = <T extends { id?: unknown }>(arr: T[] | undefined): Omit<T, 'id'>[] =>
-    (arr || []).map(e => {
-      const { id: _id, ...rest } = e;
-      void _id;
-      return rest;
-    });
-  const sortBy = <T>(arr: T[] | undefined, key: (e: T) => string): T[] =>
-    [...(arr || [])].sort((a, b) => key(a).localeCompare(key(b)));
-
-  const norm = {
-    pinnedMecIds: [...(s.pinnedMecIds || [])].sort(),
-    mecsExNihilo: sortBy(s.mecsExNihilo, e => e.id),
-    dossiersExNihilo: sortBy(s.dossiersExNihilo, e => e.id),
-    liensRenseignement: sortBy(s.liensRenseignement, e => e.id),
-    clusterAnnotations: sortBy(s.clusterAnnotations, e => e.id),
-    // strippe `id` synthétique avant tri (clé = mecId).
-    mecScoreBoosts: sortBy(stripId(s.mecScoreBoosts as { id?: string; mecId: string }[]), e => e.mecId),
-    mecCamps: sortBy(stripId((s.mecCamps || []) as { id?: string; mecId: string }[]), e => e.mecId),
-    tagZones: sortBy(s.tagZones, e => e.tag),
-    deletedMecExNihiloIds: sortBy(s.deletedMecExNihiloIds, e => e.id),
-    deletedDossierExNihiloIds: sortBy(s.deletedDossierExNihiloIds, e => e.id),
-    deletedLienIds: sortBy(s.deletedLienIds, e => e.id),
-    deletedClusterAnnotationIds: sortBy(s.deletedClusterAnnotationIds, e => e.id),
-    deletedMecScoreBoostIds: sortBy(s.deletedMecScoreBoostIds, e => e.id),
-    deletedMecCampIds: sortBy(s.deletedMecCampIds, e => e.id),
-    deletedTagZones: sortBy(s.deletedTagZones, e => e.id),
-    deletedPinnedMecIds: sortBy(s.deletedPinnedMecIds, e => e.id),
-  };
-  return JSON.stringify(norm);
-}
 
 /**
  * Merge tagZones par `tag` avec last-write-wins via `updatedAt`, en filtrant

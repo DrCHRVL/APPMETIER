@@ -12,6 +12,7 @@ import {
 import { canDo as canDoCheck, isAdmin as isAdminCheck, isJLD as isJLDCheck, getSyncMode } from '@/utils/permissions';
 import { migrateToMultiContentieux } from '@/utils/migration/migrateToMultiContentieux';
 import { MultiSyncManager } from '@/utils/dataSync/MultiSyncManager';
+import { syncEngine } from '@/utils/dataSync/engine/SyncEngine';
 import { ContentieuxManager } from '@/utils/contentieuxManager';
 
 interface UserState {
@@ -104,14 +105,11 @@ export const useUserStore = create<UserState>((set, get) => ({
           console.error('UserStore: hydratation ContentieuxManager échouée', mgrErr);
         }
 
-        // Initialiser la synchronisation multi-contentieux — SANS l'attendre.
-        // Elle était sur le chemin critique du premier rendu : une sync
-        // complète (santé serveur + pull + déchiffrement + fusion + push) PAR
-        // contentieux, en série, avec 1,5 s de pause entre chaque — c'était
-        // l'essentiel des 30-45 s de « Chargement… ». L'application s'affiche
-        // désormais sur les données locales (IndexedDB) ; le premier cycle de
-        // sync se déroule en arrière-plan et rafraîchit les stores à l'arrivée
-        // (événement `siral-pull-applied`, écouté par useEnquetesStore).
+        // Le serveur fait foi : en ligne, on attend sa version des données
+        // essentielles (enquêtes, vestiges de suppression, tags, audiences)
+        // avant d'afficher, 8 s au plus. Au-delà, ou hors ligne, l'application
+        // s'ouvre sur la copie locale — un bandeau le signale — et la synchro
+        // se poursuit en arrière-plan.
         const syncModes = new Map<ContentieuxId, 'read_write' | 'read_only'>();
         for (const cId of ctx.accessibleContentieux) {
           const m = syncModesAll.get(cId);
@@ -119,11 +117,13 @@ export const useUserStore = create<UserState>((set, get) => ({
         }
         // Indicateurs d'activité scellés pour l'administrateur général (compteurs seuls).
         demarrerIndicateurs();
-        void MultiSyncManager.getInstance()
-          .initialize(defs, ctx.accessibleContentieux, syncModes)
-          .catch(syncErr => {
-            console.warn('UserStore: sync multi-contentieux non démarrée', syncErr);
-          });
+        try {
+          await MultiSyncManager.getInstance().initialize(defs, ctx.accessibleContentieux, syncModes);
+          const online = typeof navigator === 'undefined' || navigator.onLine;
+          await syncEngine.initialSync(online ? 8000 : 0);
+        } catch (syncErr) {
+          console.warn('UserStore: synchronisation non démarrée', syncErr);
+        }
       } else {
         set({
           error: "Impossible d'identifier l'utilisateur Windows. Vérifiez votre session.",

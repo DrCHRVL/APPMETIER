@@ -29,18 +29,17 @@ import type { MisEnExamen } from '@/types/instructionTypes';
 import type { ContentieuxId } from '@/types/userTypes';
 import type { EnqueteWithContext } from '@/utils/mindmapGraph';
 import { useCartographieContributionsStore } from '@/stores/useCartographieContributionsStore';
-import { buildMetadata, getCurrentUserInfo } from './globalSyncCommon';
+import { SiralBridge } from '@/utils/siralBridge';
+import { syncEngine } from './engine/SyncEngine';
+import { withMetadata } from './engine/localStore';
 
 const PUSH_DEBOUNCE_MS = 2000;
-const PERIODIC_SYNC_MS = 60_000;
+const CHANNEL = 'cartographie-contributions';
+/** Dernier registre des contributions connu de ce poste (copie de travail). */
+const CACHE_KEY = 'carto_contributions_cache';
 /** Au-delà, une contribution non rafraîchie est élaguée (poste abandonné). */
 const CONTRIB_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
-function isAvailable(): boolean {
-  return typeof window !== 'undefined'
-    && !!window.siralBridge?.globalSync_pullCartographieContributions
-    && !!window.siralBridge?.globalSync_pushCartographieContributions;
-}
 
 // ─── Projection (local → wire) ───────────────────────────────────────────────
 
@@ -115,18 +114,15 @@ function contributionToSource(c: CartoContributionSource): EnqueteWithContext {
 
 // ─── Service ─────────────────────────────────────────────────────────────────
 
+type Contributions = { contributors: CartoContributorEntry[] };
+
 export class CartographieContributionsSyncService {
   private static instance: CartographieContributionsSyncService;
 
+  /** Ma contribution, telle que le module Cartographie la déclare (null : pas encore déclarée). */
   private localEntry: CartoContributorEntry | null = null;
-  private serverVersion = 0;
-  private dirty = false;
   /** Signature des contributions distantes déjà publiées dans le store. */
   private lastRemoteSignature: string | null = null;
-
-  private pushTimer: ReturnType<typeof setTimeout> | null = null;
-  private periodicTimer: ReturnType<typeof setInterval> | null = null;
-  private inFlight: Promise<void> | null = null;
 
   static getInstance(): CartographieContributionsSyncService {
     if (!CartographieContributionsSyncService.instance) {
@@ -135,32 +131,65 @@ export class CartographieContributionsSyncService {
     return CartographieContributionsSyncService.instance;
   }
 
-  /** Démarre le pull initial + la synchro périodique (à l'ouverture du module). */
+  /**
+   * Canal du moteur de synchronisation (coffre `cartographie-contributions`).
+   * Copie de travail : le dernier registre connu, où MA contribution est
+   * remplacée par sa version courante. Les entrées des collègues suivent donc
+   * toujours le serveur ; seule la mienne est transmise.
+   */
+  private register(): void {
+    if (syncEngine.has(CHANNEL)) return;
+    syncEngine.register<Contributions>({
+      id: CHANNEL,
+      label: 'Contributions cartographiques',
+      vault: () => 'cartographie-contributions',
+      read: async () => {
+        const cached = await SiralBridge.getData<CartoContributorEntry[]>(CACHE_KEY, []);
+        if (SiralBridge.didReadFail(CACHE_KEY)) throw new Error('Lecture locale impossible (contributions)');
+        const list = Array.isArray(cached) ? cached : [];
+        const mine = this.localEntry;
+        if (!mine) return { contributors: list };
+        return { contributors: [...list.filter(c => c.windowsUsername !== mine.windowsUsername), mine] };
+      },
+      write: async (value) => {
+        await SiralBridge.setData(CACHE_KEY, value.contributors);
+        this.publishRemote(value.contributors);
+      },
+      decode: (p) => ({ contributors: ((p as CartographieContributionsSyncFile | null)?.contributors || []).filter(c => c?.windowsUsername) }),
+      encode: (v, prev) => withMetadata(v, prev),
+      // Contributions des collègues inactives depuis un an : retirées.
+      normalize: (v) => {
+        const cutoff = Date.now() - CONTRIB_TTL_MS;
+        const me = this.localEntry?.windowsUsername;
+        return { contributors: v.contributors.filter(c => c.windowsUsername === me || (c.updatedAt || 0) >= cutoff) };
+      },
+      bootstrap: (l, s) => {
+        const byUser = new Map<string, CartoContributorEntry>();
+        for (const c of [...s.contributors, ...l.contributors]) {
+          const prev = byUser.get(c.windowsUsername);
+          if (!prev || (c.updatedAt || 0) >= (prev.updatedAt || 0)) byUser.set(c.windowsUsername, c);
+        }
+        return { contributors: Array.from(byUser.values()) };
+      },
+      merge: { arrayKeys: { contributors: 'windowsUsername' }, atomic: ['contributors[]'] },
+    });
+  }
+
+  /** Démarre la synchronisation (à l'ouverture du module) et publie l'état connu. */
   start(): void {
-    this.startPeriodic();
-    this.sync().catch(err => console.error('CartoContributionsSync.initial', err));
+    this.register();
+    void SiralBridge.getData<CartoContributorEntry[]>(CACHE_KEY, []).then(list => {
+      if (Array.isArray(list)) this.publishRemote(list);
+    });
+    void this.sync();
   }
 
-  stop(): void {
-    this.stopPeriodic();
-  }
-
-  private startPeriodic(): void {
-    if (this.periodicTimer) return;
-    this.periodicTimer = setInterval(() => {
-      this.sync().catch(err => console.error('CartoContributionsSync.periodic', err));
-    }, PERIODIC_SYNC_MS);
-  }
-
-  private stopPeriodic(): void {
-    if (this.periodicTimer) { clearInterval(this.periodicTimer); this.periodicTimer = null; }
-    if (this.pushTimer) { clearTimeout(this.pushTimer); this.pushTimer = null; }
-  }
+  stop(): void { /* cycle global du moteur */ }
 
   /**
    * Déclare la contribution locale de l'utilisateur courant (projection de ses
    * sources). Appelée par le module Cartographie à chaque évolution de ses
-   * données. Programme un push débouncé si la contribution a réellement changé.
+   * données. Programme une transmission si la contribution a réellement changé.
    */
   setLocalContribution(
     windowsUsername: string | null | undefined,
@@ -179,7 +208,7 @@ export class CartographieContributionsSyncService {
     const prevPayload = this.localEntry
       ? JSON.stringify({ enquetes: this.localEntry.enquetes, instructions: this.localEntry.instructions })
       : null;
-    if (nextPayload === prevPayload) return; // rien de neuf → pas de push
+    if (nextPayload === prevPayload) return; // rien de neuf → pas d'envoi
 
     this.localEntry = {
       windowsUsername,
@@ -188,97 +217,32 @@ export class CartographieContributionsSyncService {
       enquetes,
       instructions,
     };
-    this.dirty = true;
-    this.schedulePush();
-  }
-
-  private schedulePush(): void {
-    if (!isAvailable()) return;
-    if (this.pushTimer) clearTimeout(this.pushTimer);
-    this.pushTimer = setTimeout(() => {
-      this.pushTimer = null;
-      this.sync().catch(err => console.error('CartoContributionsSync.schedulePush', err));
-    }, PUSH_DEBOUNCE_MS);
+    this.register();
+    syncEngine.schedule(CHANNEL, PUSH_DEBOUNCE_MS);
   }
 
   async flushPending(): Promise<void> {
-    if (this.pushTimer) {
-      clearTimeout(this.pushTimer);
-      this.pushTimer = null;
-      await this.sync();
-    } else if (this.inFlight) {
-      await this.inFlight;
-    }
+    await syncEngine.flush(CHANNEL);
   }
 
   async sync(): Promise<void> {
-    if (!isAvailable()) return;
-    if (this.inFlight) { await this.inFlight; return; }
-    this.inFlight = this.performSync().finally(() => { this.inFlight = null; });
-    await this.inFlight;
+    this.register();
+    await syncEngine.sync(CHANNEL);
   }
 
-  // ─── Implémentation ────────────────────────────────────────────────────────
-
-  private async performSync(): Promise<void> {
-    try {
-      const serverFile = await this.pullServer();
-      this.serverVersion = serverFile?.version ?? this.serverVersion;
-
-      const myUser = this.localEntry?.windowsUsername;
-      const cutoff = Date.now() - CONTRIB_TTL_MS;
-
-      // Fusion : la version la plus récente par auteur, mon entrée prioritaire.
-      const byUser = new Map<string, CartoContributorEntry>();
-      for (const c of serverFile?.contributors || []) {
-        if (!c?.windowsUsername) continue;
-        const prev = byUser.get(c.windowsUsername);
-        if (!prev || (c.updatedAt || 0) > (prev.updatedAt || 0)) byUser.set(c.windowsUsername, c);
-      }
-      if (this.localEntry) byUser.set(this.localEntry.windowsUsername, this.localEntry);
-
-      // Élagage des contributions périmées (sauf la mienne, toujours conservée).
-      const merged: CartoContributorEntry[] = [];
-      for (const c of byUser.values()) {
-        if (c.windowsUsername === myUser || (c.updatedAt || 0) >= cutoff) merged.push(c);
-      }
-
-      // Met à jour l'état mémoire : sources distantes (hors la mienne, déjà locale).
-      // On ne republie le tableau QUE s'il a réellement changé : ces objets sont
-      // reconstruits à chaque cycle, et une nouvelle référence identique suffisait
-      // à faire reconstruire tout le graphe de la carte (et donc à réinitialiser
-      // les champs de saisie ouverts) une fois par minute, pour rien.
-      const remoteContributors = merged.filter(c => c.windowsUsername !== myUser);
-      const remoteSignature = this.contributorsSignature(remoteContributors);
-      if (!useCartographieContributionsStore.getState().loaded
-        || remoteSignature !== this.lastRemoteSignature) {
-        const remote: EnqueteWithContext[] = [];
-        for (const c of remoteContributors) {
-          for (const s of c.enquetes || []) remote.push(contributionToSource(s));
-          for (const s of c.instructions || []) remote.push(contributionToSource(s));
-        }
-        this.lastRemoteSignature = remoteSignature;
-        useCartographieContributionsStore.getState().setRemoteSources(remote);
-      }
-
-      // Push si nécessaire : mutation locale, fichier absent, ou élagage effectué.
-      const needsPush =
-        this.dirty
-        || !serverFile
-        || !this.contributorsEqual(merged, serverFile.contributors || []);
-
-      if (needsPush) {
-        const user = await getCurrentUserInfo();
-        const payload: CartographieContributionsSyncFile = {
-          ...buildMetadata(this.serverVersion, user),
-          contributors: merged,
-        };
-        const ok = await this.pushServer(payload);
-        if (ok) { this.serverVersion = payload.version; this.dirty = false; }
-      }
-    } catch (error) {
-      console.error('❌ CartoContributionsSync: sync échouée', error);
+  /** Publie dans le store les sources des COLLÈGUES (la mienne est déjà affichée en direct). */
+  private publishRemote(contributors: CartoContributorEntry[]): void {
+    const me = this.localEntry?.windowsUsername;
+    const remoteContributors = contributors.filter(c => c.windowsUsername !== me);
+    const remoteSignature = this.contributorsSignature(remoteContributors);
+    if (useCartographieContributionsStore.getState().loaded && remoteSignature === this.lastRemoteSignature) return;
+    const remote: EnqueteWithContext[] = [];
+    for (const c of remoteContributors) {
+      for (const s of c.enquetes || []) remote.push(contributionToSource(s));
+      for (const s of c.instructions || []) remote.push(contributionToSource(s));
     }
+    this.lastRemoteSignature = remoteSignature;
+    useCartographieContributionsStore.getState().setRemoteSources(remote);
   }
 
   /** Signature (auteur, updatedAt) d'une liste de contributions — ordre indifférent. */
@@ -287,22 +251,6 @@ export class CartographieContributionsSyncService {
       .map(c => `${c.windowsUsername}:${c.updatedAt || 0}`)
       .sort()
       .join('|');
-  }
-
-  /** Compare deux listes de contributions par (auteur, updatedAt) — ordre indifférent. */
-  private contributorsEqual(a: CartoContributorEntry[], b: CartoContributorEntry[]): boolean {
-    if (a.length !== b.length) return false;
-    return this.contributorsSignature(a) === this.contributorsSignature(b);
-  }
-
-  private async pullServer(): Promise<CartographieContributionsSyncFile | null> {
-    if (!window.siralBridge?.globalSync_pullCartographieContributions) return null;
-    return (await window.siralBridge.globalSync_pullCartographieContributions()) || null;
-  }
-
-  private async pushServer(payload: CartographieContributionsSyncFile): Promise<boolean> {
-    if (!window.siralBridge?.globalSync_pushCartographieContributions) return false;
-    return await window.siralBridge.globalSync_pushCartographieContributions(payload);
   }
 }
 

@@ -12,8 +12,9 @@
  *      résultat du merge au store : toute saisie faite pendant le pull était
  *      écrasée par la valeur serveur — et jamais poussée.
  *
- * Le test rejoue ces scénarios sur le vrai store et le vrai service de sync,
- * avec un serveur commun simulé en mémoire.
+ * Le test rejoue ces scénarios sur le vrai store, le vrai service de sync et
+ * le vrai moteur de synchronisation, avec un coffre commun simulé en mémoire
+ * (écriture conditionnelle, comme /api/vaults).
  *
  *   node scripts/carto-importance-manuelle.test.mjs
  */
@@ -45,6 +46,9 @@ function compile(rel) {
     .replace(/from\s*['"]@\/types\/cartographieTypes['"]/g, "from './cartographieTypes.mjs'")
     .replace(/from\s*['"]@\/stores\/useCartographieOverlayStore['"]/g, "from './useCartographieOverlayStore.mjs'")
     .replace(/from\s*['"]\.\/globalSyncCommon['"]/g, "from './globalSyncCommon.mjs'")
+    .replace(/from\s*['"]\.\.\/globalSyncCommon['"]/g, "from './globalSyncCommon.mjs'")
+    // Moteur de synchronisation (utils/dataSync/engine/*) : même dossier temporaire.
+    .replace(/from\s*['"]\.\/(?:engine\/)?(SyncEngine|localStore|merge3)['"]/g, "from './$1.mjs'")
     // Les autres imports de TYPES n'ont pas d'équivalent runtime.
     .replace(/^\s*import\s[^;]*?from\s*['"]@\/types\/[^'"]+['"];?\s*$/gm, '')
   fs.writeFileSync(path.join(TMP, `${nom}.mjs`), js)
@@ -82,25 +86,48 @@ compile('types/cartographieTypes.ts')
 compile('utils/mindmapGraph.ts')
 compile('stores/useCartographieOverlayStore.ts')
 compile('utils/dataSync/globalSyncCommon.ts')
+compile('utils/dataSync/engine/merge3.ts')
+compile('utils/dataSync/engine/SyncEngine.ts')
+compile('utils/dataSync/engine/localStore.ts')
 compile('utils/dataSync/CartographieOverlaySyncService.ts')
 
 // ── Serveur commun simulé (coffre « cartographie ») ──────────────────────────
+// `VAULT` : contenu déchiffré du coffre. Toute écriture du test ou du poste
+// change le jeton de version (comme l'IV d'une enveloppe rechiffrée).
 let VAULT = null
 let PULL_DELAY = 0
+let lastSeen = null      // contenu correspondant au dernier jeton émis
+let token = 0
+const BASES = new Map()
+const currentToken = () => {
+  // Le test modifie VAULT directement (« un collègue a poussé ») : nouveau jeton.
+  if (VAULT !== null && JSON.stringify(VAULT) !== lastSeen) { token++; lastSeen = JSON.stringify(VAULT) }
+  return VAULT === null ? null : `t${token}`
+}
+const clone = v => JSON.parse(JSON.stringify(v))
+globalThis.document = { addEventListener: () => {}, hidden: false }
 globalThis.window = {
   dispatchEvent: () => true,
   addEventListener: () => {},
   removeEventListener: () => {},
   siralBridge: {
     getCurrentUser: async () => ({ displayName: 'test', computerName: 'test' }),
-    globalSync_pullCartographie: async () => {
+    sync_vaultGet: async (_name, known) => {
       if (PULL_DELAY) await new Promise(r => setTimeout(r, PULL_DELAY))
-      return VAULT ? JSON.parse(JSON.stringify(VAULT)) : null
+      const t = currentToken()
+      if (t === null) return { status: 'missing' }
+      if (known === t) return { status: 'unchanged', token: t }
+      return { status: 'ok', payload: clone(VAULT), token: t }
     },
-    globalSync_pushCartographie: async (payload) => {
-      VAULT = JSON.parse(JSON.stringify(payload))
-      return true
+    sync_vaultPut: async (_name, payload, expected) => {
+      const t = currentToken()
+      if (t !== expected) return { status: 'conflict', token: t }
+      VAULT = clone(payload)
+      return { status: 'ok', token: currentToken() }
     },
+    syncBase_get: async (v) => (BASES.has(v) ? clone(BASES.get(v)) : null),
+    syncBase_set: async (v, b) => { BASES.set(v, clone(b)); return true },
+    syncBase_del: async (v) => { BASES.delete(v); return true },
   },
 }
 

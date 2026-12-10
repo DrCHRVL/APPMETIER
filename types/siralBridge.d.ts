@@ -96,6 +96,22 @@ interface SiralBridgeApi {
   dataSync_pull?: () => Promise<{ data: import('./dataSyncTypes').SyncData; metadata: import('./dataSyncTypes').SyncMetadata } | null>;
   dataSync_push?: (data: import('./dataSyncTypes').SyncData, metadata: import('./dataSyncTypes').SyncMetadata) => Promise<boolean>;
 
+  // MOTEUR DE SYNCHRONISATION (utils/dataSync/engine) — coffres à jeton de
+  // version explicite et base de synchronisation locale.
+  /** Lecture conditionnelle d'un coffre. `known` : jeton détenu (→ 'unchanged'). Lève si injoignable/illisible. */
+  sync_vaultGet?: (name: string, known: string | null) => Promise<
+    | { status: 'ok'; payload: unknown; token: string | null }
+    | { status: 'unchanged'; token: string }
+    | { status: 'missing' }
+  >;
+  /** Écriture conditionnelle : `expected` = jeton de la version de référence, null = le coffre ne doit pas exister. */
+  sync_vaultPut?: (name: string, payload: unknown, expected: string | null, meta?: { savedAt?: string; savedBy?: string }) => Promise<
+    { status: 'ok'; token: string | null } | { status: 'conflict'; token: string | null }
+  >;
+  syncBase_get?: (name: string) => Promise<unknown | null>;
+  syncBase_set?: (name: string, value: unknown) => Promise<boolean>;
+  syncBase_del?: (name: string) => Promise<boolean>;
+
   // Fichiers globaux partagés (tag-data.json, audience-data.json)
   globalSync_pullTags?: () => Promise<import('./globalSyncTypes').TagSyncFile | null>;
   globalSync_pushTags?: (payload: import('./globalSyncTypes').TagSyncFile) => Promise<boolean>;

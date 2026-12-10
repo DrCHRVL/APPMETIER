@@ -147,11 +147,10 @@ import { PendingActsJLD } from '@/components/PendingActsJLD';
 import { PendingPose } from '@/components/PendingPose';
 
 // 🆕 Imports pour la synchronisation des données
-import { DataSyncConflictModal } from '@/components/modals/DataSyncConflictModal';
-import { ConflictAction, SyncConflict, SyncData } from '@/types/dataSyncTypes';
-import { DataSyncManager } from '@/utils/dataSync/DataSyncManager';
 import { MultiSyncManager, registerMultiSyncPreFlush } from '@/utils/dataSync/MultiSyncManager';
 import { instructionSyncService } from '@/utils/dataSync/InstructionSyncService';
+import { syncEngine } from '@/utils/dataSync/engine/SyncEngine';
+import { SyncFreshnessBanner } from '@/components/sync/SyncFreshnessBanner';
 import { airSyncService } from '@/utils/dataSync/AIRSyncService';
 import { UpdateChangelogModal } from '@/components/modals/UpdateChangelogModal';
 
@@ -327,31 +326,11 @@ function AppContent() {
     setShowWeeklyPopup(true);
   }, [buildWeeklyBuckets]);
 
-  // Ancien moteur de sync racine (DataSyncManager / useDataSync) : DÉSACTIVÉ.
-  // Il synchronisait contre le fichier serveur racine `app-data.json`, qui
-  // n'est plus alimenté, et écrasait/supprimait la clé locale héritée
-  // `enquetes` (perte de données observée). La synchronisation est désormais
-  // gérée intégralement par MultiSyncManager (clés `ctx_<contentieux>_enquetes`).
-  // Ne pas remonter ce hook sans avoir d'abord retiré ses écritures destructrices.
+  // La synchronisation des enquêtes est gérée par MultiSyncManager (un canal
+  // du moteur par contentieux, clés `ctx_<contentieux>_enquetes`).
 
   // Statut de synchronisation : lu par Header et SavePage EUX-MÊMES (hook
   // local) — le poser ici re-rendait toute la page à chaque battement de sync.
-
-  // 🆕 État pour le modal de conflits (multi-contentieux)
-  const [showConflictModal, setShowConflictModal] = useState(false);
-  const [multiConflict, setMultiConflict] = useState<{
-    contentieuxId: ContentieuxId;
-    conflicts: SyncConflict[];
-    localData: SyncData;
-    serverData: SyncData;
-  } | null>(null);
-
-  // Auto-fermer le modal de conflits si les conditions deviennent invalides
-  useEffect(() => {
-    if (showConflictModal && !multiConflict) {
-      setShowConflictModal(false);
-    }
-  }, [showConflictModal, multiConflict]);
 
   // Mise à jour de l'application (vérifiée et appliquée via AdminUpdatePanel)
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -556,13 +535,23 @@ function AppContent() {
   }, [refreshEnquetes]);
 
   // Enregistrer le flush de sauvegarde pour éviter la race condition sync/throttle.
-  // MultiSyncManager est le pipeline actif ; DataSyncManager (legacy) est
-  // conservé pour compat mais désactivé.
   useEffect(() => {
     registerMultiSyncPreFlush(flushPendingSave);
-    DataSyncManager.registerPreSyncFlush(flushPendingSave);
     return () => registerMultiSyncPreFlush(null);
   }, [flushPendingSave]);
+
+  // Modification locale écartée parce qu'un collègue avait modifié la même
+  // valeur entre-temps (le serveur fait foi) : on le signale. La valeur
+  // écartée reste consignée dans le journal local `sync_conflicts_log`.
+  useEffect(() => {
+    syncEngine.onConflicts((label, conflicts) => {
+      showToast(
+        `[${label}] ${conflicts.length} modification(s) locale(s) remplacée(s) par une version plus récente du serveur`,
+        'warning',
+      );
+    });
+    return () => syncEngine.onConflicts(null);
+  }, [showToast]);
 
   // Chargement des todos généraux au démarrage
   useEffect(() => {
@@ -747,26 +736,6 @@ function AppContent() {
     }
   };
 
-  const handleResolveConflicts = async (selections: Map<number, ConflictAction>) => {
-  if (!multiConflict) return;
-  try {
-    await MultiSyncManager.getInstance().resolveConflicts(
-      multiConflict.contentieuxId,
-      multiConflict.conflicts,
-      selections,
-      multiConflict.localData,
-      multiConflict.serverData
-    );
-    setShowConflictModal(false);
-    setMultiConflict(null);
-    showToast('Conflits résolus avec succès', 'success');
-    window.location.reload();
-  } catch (error) {
-    console.error('Erreur résolution conflits:', error);
-    showToast('Erreur lors de la résolution des conflits', 'error');
-  }
-};
-
 // États pour les modales d'actes 
   const [showProlongationModal, setShowProlongationModal] = useState(false);
   const [showPoseModal, setShowPoseModal] = useState(false);
@@ -803,23 +772,6 @@ function AppContent() {
       // Synchro multi-contentieux uniquement : met à jour <contentieux>/app-data.json.
       // L'ancien fichier racine app-data.json n'est plus écrit par ce bouton.
       const multiResults = await MultiSyncManager.getInstance().triggerSyncAll();
-
-      // Premier contentieux en conflit → ouvrir la fenêtre de résolution
-      const conflictEntry = Array.from(multiResults.entries()).find(
-        ([, r]) => r.action === 'conflicts_detected'
-      );
-      if (conflictEntry) {
-        const [contentieuxId, r] = conflictEntry;
-        setMultiConflict({
-          contentieuxId,
-          conflicts: r.conflicts || [],
-          localData: r.localData as SyncData,
-          serverData: r.serverData as SyncData,
-        });
-        setShowConflictModal(true);
-        showToast('Conflits détectés - veuillez choisir une résolution', 'error');
-        return;
-      }
 
       const firstError = Array.from(multiResults.values()).find(
         r => !r.success && r.action === 'error'
@@ -2075,6 +2027,7 @@ return (
           />
           </div>
         </div>
+        <SyncFreshnessBanner />
 
         {/* Bandeau lecture seule */}
         {effectiveContentieux && !canDo(effectiveContentieux, 'edit') && (baseView === 'enquetes' || baseView === 'archives') && (
@@ -2753,16 +2706,6 @@ return (
           />
         </>
       )}
-
-      {/* 🆕 Modal de gestion des conflits de synchronisation */}
-{showConflictModal && multiConflict && (
-  <DataSyncConflictModal
-    isOpen={showConflictModal}
-    onClose={() => { setShowConflictModal(false); setMultiConflict(null); }}
-    conflicts={multiConflict.conflicts}
-    onResolve={handleResolveConflicts}
-  />
-)}
 
       {/* Modal changelog mise à jour */}
       <UpdateChangelogModal

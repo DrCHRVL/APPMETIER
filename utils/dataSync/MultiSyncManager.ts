@@ -1,9 +1,14 @@
 // utils/dataSync/MultiSyncManager.ts
 //
-// Orchestrateur de synchronisation multi-contentieux.
-// Instancie un ContentieuxSyncInstance par contentieux accessible,
-// chaque instance pointant vers son propre dossier serveur.
-// Les instances read_only ne pushent jamais vers le serveur.
+// Synchronisation des enquêtes, un coffre serveur par contentieux (`ctx-<id>`).
+// Chaque contentieux accessible est un canal du moteur unique
+// (engine/SyncEngine) : le serveur fait foi, la copie locale (clés
+// `ctx_<id>_*`) n'est que la version de secours et le support des
+// modifications en attente. Les contentieux en lecture seule suivent le
+// serveur sans jamais y écrire.
+//
+// Ce module garde l'interface historique (initialize, triggerSync,
+// sauvegardes…) et démarre aussi les autres canaux partagés.
 
 import { DataMergeService } from './DataMergeService';
 import { SiralBridge } from '../siralBridge';
@@ -14,673 +19,228 @@ import { alertSyncService } from './AlertSyncService';
 import { deletedIdsSyncService } from './DeletedIdsSyncService';
 import { scopeEnqueteTombstones, enqueteTombstoneKey } from './deletedEnqueteScope';
 import { contentieuxAlertsSyncService } from './ContentieuxAlertsSyncService';
-import {
-  SyncData,
-  SyncStatus,
-  SyncResult,
-  SyncMetadata,
-  SyncConflict,
-  ConflictAction,
-} from '@/types/dataSyncTypes';
+import { getCurrentUserInfo } from './globalSyncCommon';
+import { syncEngine, SyncOutcome } from './engine/SyncEngine';
+import { localStore, asArray, asRecord } from './engine/localStore';
+import { Merge3Options } from './engine/merge3';
+import { dedupeDocuments } from '@/utils/documents/dedupeDocuments';
+import { mergeModifications, mergeLastViewedBy } from '@/utils/modificationLogger';
+import { SyncData, SyncStatus, SyncResult, SyncMetadata } from '@/types/dataSyncTypes';
 import { ContentieuxId, ContentieuxDefinition } from '@/types/userTypes';
-import { APP_CONFIG } from '@/config/constants';
-import { activiteDebut } from '@/lib/monitor/clientMonitor';
-
-// ──────────────────────────────────────────────
-// INSTANCE DE SYNC PAR CONTENTIEUX
-// ──────────────────────────────────────────────
+import { Enquete } from '@/types/interfaces';
 
 /**
  * Flush des sauvegardes locales en attente, appelé AVANT chaque lecture des
  * données locales pour la sync. Le store d'enquêtes persiste avec un throttle :
- * sans ce flush, une sync périodique tombant dans la fenêtre de throttle lisait
- * un cache périmé et propageait des données obsolètes. Enregistré par l'UI
- * (app/page.tsx) via `registerMultiSyncPreFlush`.
+ * sans ce flush, une sync tombant dans la fenêtre de throttle lisait un cache
+ * périmé. Enregistré par l'UI (app/page.tsx) via `registerMultiSyncPreFlush`.
  */
 let _preSyncFlush: (() => Promise<void>) | null = null;
 export function registerMultiSyncPreFlush(cb: (() => Promise<void>) | null): void {
   _preSyncFlush = cb;
 }
 
-/**
- * Instance de synchronisation pour un seul contentieux.
- * Non-singleton : on en crée une par contentieux accessible.
- */
-class ContentieuxSyncInstance {
-  private isSync = false;
-  private isOnline = false;
-  private lastSyncAttempt: string | null = null;
-  private lastSuccessfulSync: string | null = null;
-  private currentUser = 'Utilisateur Inconnu';
-  private computerName = 'Ordinateur Inconnu';
+// ─── Canal d'un contentieux ──────────────────────────────────────────────────
 
-  // Sentinelle anti-crash : posée avant chaque écriture serveur, levée après.
-  // Si elle subsiste au démarrage, la dernière écriture de cette machine a été
-  // interrompue → le fichier serveur de ce contentieux est peut-être corrompu
-  // par cette machine, qui devient responsable de sa réparation.
-  private selfCausedCorruption = false;
+type CtxData = Pick<SyncData, 'enquetes' | 'audienceResultats' | 'customTags' | 'alertRules'> & {
+  alertValidations: NonNullable<SyncData['alertValidations']>;
+};
+type CtxContent = CtxData & {
+  deletedIds: number[];
+  deletedActeIds: number[];
+  deletedCRIds: number[];
+  deletedMECIds: number[];
+};
 
-  private consecutiveFailures = 0;
-  private readonly MAX_FAILURES = 3;
-  private readonly BACKOFF_TIME = 5 * 60 * 1000;
-  private backoffUntil: Date | null = null;
+const TOMBSTONE_FIELDS = ['deletedIds', 'deletedActeIds', 'deletedCRIds', 'deletedMECIds'] as const;
 
-  private syncInterval: NodeJS.Timeout | null = null;
-  private postSaveDebounceTimer: NodeJS.Timeout | null = null;
-  private readonly POST_SAVE_DEBOUNCE_MS = 5000;
-  private readonly SYNC_INTERVAL_MS = 120 * 1000;
+const latest = (a: unknown, b: unknown) => (String(a ?? '') > String(b ?? '') ? a : b);
 
-  private statusListeners: Array<(contentieuxId: ContentieuxId, status: SyncStatus) => void> = [];
-  private toastCallback: ((message: string, type: 'success' | 'info' | 'error') => void) | null = null;
+const CTX_MERGE: Merge3Options = {
+  resolve: {
+    // Horodatage de modification : il change à chaque édition, deux éditions
+    // concurrentes de champs différents ne sont pas un conflit.
+    dateMiseAJour: latest,
+    modifications: (l, s) => mergeModifications(l as Enquete['modifications'], s as Enquete['modifications']),
+    lastViewedBy: (l, s) => mergeLastViewedBy(l as Record<string, string>, s as Record<string, string>),
+  },
+};
 
-  constructor(
-    public readonly contentieuxId: ContentieuxId,
-    public readonly definition: ContentieuxDefinition,
-    public readonly syncMode: 'read_write' | 'read_only'
-  ) {}
+const channelId = (id: ContentieuxId) => `ctx:${id}`;
 
-  // ──────────── LIFECYCLE ────────────
+function numbers(raw: unknown): number[] {
+  return asArray<unknown>(raw).filter((n): n is number => typeof n === 'number');
+}
 
-  public async initialize(): Promise<void> {
-    if (!SiralBridge.isAvailable()) return;
+function tombIds(raw: unknown): number[] {
+  return asArray<{ id?: unknown }>(raw).map(e => e?.id).filter((n): n is number => typeof n === 'number');
+}
 
-    try {
-      await this.identifyUser();
-      await this.checkWriteSentinel();
-      await this.checkServerAccess();
-
-      if (this.isOnline) {
-        await this.performSync();
-      }
-
-      this.startAutoSync();
-    } catch (error) {
-      console.error(`❌ Sync[${this.contentieuxId}]: Erreur initialisation:`, error);
-      this.handleSyncFailure();
-    }
-  }
-
-  public stop(): void {
-    if (this.syncInterval) {
-      clearInterval(this.syncInterval);
-      this.syncInterval = null;
-    }
-    if (this.postSaveDebounceTimer) {
-      clearTimeout(this.postSaveDebounceTimer);
-      this.postSaveDebounceTimer = null;
-    }
-  }
-
-  public setToastCallback(cb: (message: string, type: 'success' | 'info' | 'error') => void): void {
-    this.toastCallback = cb;
-  }
-
-  public addStatusListener(listener: (contentieuxId: ContentieuxId, status: SyncStatus) => void): void {
-    this.statusListeners.push(listener);
-  }
-
-  public removeStatusListener(listener: (contentieuxId: ContentieuxId, status: SyncStatus) => void): void {
-    this.statusListeners = this.statusListeners.filter(l => l !== listener);
-  }
-
-  // ──────────── SYNC TRIGGER ────────────
-
-  public triggerPostSaveSync(): void {
-    if (this.syncMode === 'read_only') return;
-    if (this.postSaveDebounceTimer) clearTimeout(this.postSaveDebounceTimer);
-    this.postSaveDebounceTimer = setTimeout(async () => {
-      this.postSaveDebounceTimer = null;
-      if (!this.isOnline || this.isSync || this.isInBackoff()) return;
-      await this.performSync();
-    }, this.POST_SAVE_DEBOUNCE_MS);
-  }
-
-  public async triggerSync(): Promise<SyncResult> {
-    if (this.isInBackoff() || this.isSync) {
-      return { success: false, timestamp: new Date().toISOString(), action: 'error', error: 'Sync indisponible' };
-    }
-    const online = await this.checkServerAccess();
-    if (!online) {
-      return { success: false, timestamp: new Date().toISOString(), action: 'error', error: 'Serveur inaccessible' };
-    }
-    return this.performSync();
-  }
-
-  public getStatus(): SyncStatus {
-    return {
-      isOnline: this.isOnline && !this.isInBackoff(),
-      isSync: this.isSync,
-      lastSyncAttempt: this.lastSyncAttempt,
-      lastSuccessfulSync: this.lastSuccessfulSync,
-      currentUser: this.currentUser,
+/** Sous-éléments supprimés retirés, pièces dédoublonnées. Idempotent. */
+function normalizeCtx(v: CtxContent): CtxContent {
+  const actes = new Set(v.deletedActeIds);
+  const crs = new Set(v.deletedCRIds);
+  const mecs = new Set(v.deletedMECIds);
+  const enquetes = v.enquetes.map(e => {
+    const next: Enquete = {
+      ...e,
+      comptesRendus: (e.comptesRendus || []).filter(c => !crs.has(c.id)),
+      misEnCause: (e.misEnCause || []).filter(m => !mecs.has(m.id)),
+      actes: (e.actes || []).filter(a => !actes.has(a.id)),
+      ecoutes: (e.ecoutes || []).filter(a => !actes.has(a.id)),
+      geolocalisations: (e.geolocalisations || []).filter(a => !actes.has(a.id)),
+      documents: dedupeDocuments(e.documents || []),
     };
+    // Rien retiré : on garde l'objet tel quel (pas de champ vide ajouté).
+    const same = (['comptesRendus', 'misEnCause', 'actes', 'ecoutes', 'geolocalisations', 'documents'] as const)
+      .every(k => (next[k] as unknown[]).length === ((e[k] as unknown[] | undefined)?.length ?? 0));
+    return same ? e : next;
+  });
+  return { ...v, enquetes };
+}
+
+function toSyncData(v: CtxContent): SyncData {
+  return { ...v, version: 1 };
+}
+
+function fromSyncData(d: SyncData): CtxContent {
+  return {
+    enquetes: asArray(d.enquetes),
+    audienceResultats: asRecord(d.audienceResultats),
+    customTags: asArray(d.customTags),
+    alertRules: asArray(d.alertRules),
+    alertValidations: asRecord(d.alertValidations),
+    deletedIds: numbers(d.deletedIds),
+    deletedActeIds: numbers(d.deletedActeIds),
+    deletedCRIds: numbers(d.deletedCRIds),
+    deletedMECIds: numbers(d.deletedMECIds),
+  };
+}
+
+/** Ajoute aux vestiges globaux ceux reçus du coffre (jamais de retrait). */
+async function mergeTombstonesToLocal(key: string, ids: number[], contentieux?: string): Promise<void> {
+  if (ids.length === 0) return;
+  type Tomb = { id: number; contentieux?: string; deletedAt: string };
+  const existing = await SiralBridge.getData<Tomb[]>(key, []);
+  const arr = Array.isArray(existing) ? existing : [];
+  // Enquêtes : clé (contentieux, id) — un même id vit dans plusieurs contentieux.
+  const keyOf = contentieux
+    ? (t: { id: number; contentieux?: string }) => enqueteTombstoneKey(t)
+    : (t: { id: number }) => String(t.id);
+  const byKey = new Map<string, Tomb>();
+  for (const t of arr) if (t && typeof t.id === 'number') byKey.set(keyOf(t), t);
+  const now = new Date().toISOString();
+  for (const id of ids) {
+    const entry: Tomb = contentieux ? { id, contentieux, deletedAt: now } : { id, deletedAt: now };
+    if (!byKey.has(keyOf(entry))) byKey.set(keyOf(entry), entry);
   }
+  if (byKey.size !== arr.length) await SiralBridge.setData(key, Array.from(byKey.values()));
+}
 
-  public getIsSync(): boolean { return this.isSync; }
+function registerContentieux(id: ContentieuxId, def: ContentieuxDefinition, mode: 'read_write' | 'read_only'): void {
+  const prefix = (k: string) => `ctx_${id}_${k}`;
+  const store = localStore<CtxData>({
+    enquetes: { key: prefix('enquetes'), fallback: [], sanitize: asArray },
+    audienceResultats: { key: prefix('audienceResultats'), fallback: {}, sanitize: asRecord },
+    customTags: { key: prefix('customTags'), fallback: [], sanitize: asArray },
+    alertRules: { key: prefix('alertRules'), fallback: [], sanitize: asArray },
+    alertValidations: { key: prefix('alertValidations'), fallback: {}, sanitize: asRecord },
+  }, CTX_MERGE);
+  const pickData = (v: CtxContent): CtxData => ({
+    enquetes: v.enquetes,
+    audienceResultats: v.audienceResultats,
+    customTags: v.customTags,
+    alertRules: v.alertRules,
+    alertValidations: v.alertValidations,
+  });
 
-  // ──────────── CORE SYNC ────────────
-
-  private async performSync(): Promise<SyncResult> {
-    // Deux onglets SIRAL ouverts = deux boucles de sync concurrentes sur les
-    // mêmes coffres. Le verrou navigateur sérialise les cycles entre onglets.
-    if (typeof navigator !== 'undefined' && 'locks' in navigator) {
-      return (navigator as Navigator & { locks: LockManager }).locks.request(
-        `siral-sync-${this.contentieuxId}`,
-        () => this.performSyncInner(),
-      ) as Promise<SyncResult>;
-    }
-    return this.performSyncInner();
-  }
-
-  private async performSyncInner(): Promise<SyncResult> {
-    this.isSync = true;
-    this.lastSyncAttempt = new Date().toISOString();
-    this.notifyStatus();
-    const moniteur = activiteDebut(`Synchronisation ${this.definition?.label || this.contentieuxId}`, 'sync');
-
-    try {
-      // Persister les modifications locales en attente (throttle du store)
-      // avant de lire les données locales, pour ne pas synchroniser un cache
-      // périmé.
+  syncEngine.register<CtxContent>({
+    id: channelId(id),
+    label: def.label || id,
+    vault: () => `ctx-${id}`,
+    essential: true,
+    readOnly: () => mode === 'read_only',
+    prepare: async () => {
       if (_preSyncFlush) {
         try { await _preSyncFlush(); } catch { /* flush best-effort */ }
       }
-      const localData = await this.getLocalData();
-      const serverResponse = await this.getServerData();
-
-      // Première sync
-      if (!serverResponse) {
-        if (this.syncMode === 'read_write') {
-          await this.pushToServer(localData);
-        }
-        this.lastSuccessfulSync = new Date().toISOString();
-        this.handleSyncSuccess();
-        return { success: true, timestamp: this.lastSuccessfulSync, action: 'first_sync' };
-      }
-
-      const { merged, conflicts, stats, hasLocalChanges, hasServerChanges } =
-        DataMergeService.intelligentMerge(localData, serverResponse.data);
-
-      if (conflicts.length > 0) {
-        return {
-          success: true,
-          timestamp: new Date().toISOString(),
-          action: 'conflicts_detected',
-          conflicts,
-          serverData: serverResponse.data,
-          localData,
-        };
-      }
-
-      if (!hasLocalChanges && !hasServerChanges) {
-        this.lastSuccessfulSync = new Date().toISOString();
-        this.handleSyncSuccess();
-        return { success: true, timestamp: this.lastSuccessfulSync, action: 'no_conflicts', stats };
-      }
-
-      // Écrire local si le serveur a des nouveautés
-      if (hasServerChanges) {
-        await this.saveLocalData(merged);
-      }
-
-      // Push seulement si read_write et si le local a changé
-      if (hasLocalChanges && this.syncMode === 'read_write') {
-        await this.pushToServer(merged);
-      }
-
-      this.lastSuccessfulSync = new Date().toISOString();
-      this.handleSyncSuccess();
-
-      // Toast
-      const messages: string[] = [];
-      if (stats.newFromServer > 0) messages.push(`${stats.newFromServer} récupérée(s)`);
-      if (stats.newFromLocal > 0) messages.push(`${stats.newFromLocal} envoyée(s)`);
-      if (stats.merged > 0) messages.push(`${stats.merged} fusionnée(s)`);
-      if (messages.length > 0) {
-        this.showToast(`[${this.definition.label}] Sync : ${messages.join(', ')}`, 'success');
-      }
-
-      return { success: true, timestamp: this.lastSuccessfulSync, action: 'auto_merged', stats };
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : '';
-      const serverCorrupted =
-        msg.includes('JSON') || msg.includes('Unexpected token') || msg.includes('Unexpected end');
-
-      // Si le fichier serveur est illisible ET que cette machine est responsable
-      // (sentinelle d'écriture interrompue), on le répare avec les données locales.
-      // Sinon, on n'écrit rien pour ne pas écraser les données d'un collègue.
-      if (serverCorrupted && this.selfCausedCorruption && this.syncMode === 'read_write') {
-        try {
-          const localData = await this.getLocalData();
-          await this.pushToServer(localData);
-          this.selfCausedCorruption = false;
-          this.lastSuccessfulSync = new Date().toISOString();
-          this.handleSyncSuccess();
-          this.showToast(`[${this.definition.label}] Fichier serveur réparé et synchronisé`, 'success');
-          return { success: true, timestamp: this.lastSuccessfulSync, action: 'first_sync' };
-        } catch {
-          // Réparation échouée : ne pas réessayer d'écraser à l'aveugle
-          this.selfCausedCorruption = false;
-        }
-      }
-
-      console.error(`❌ Sync[${this.contentieuxId}]:`, error);
-      this.handleSyncFailure();
+    },
+    read: async () => {
+      // Vestiges de suppression : clés globales (canal deleted-ids), relues
+      // ici pour être transmises avec le coffre du contentieux.
+      const [data, enq, acte, cr, mec] = await Promise.all([
+        store.read(),
+        SiralBridge.getData<Array<{ id: number; contentieux?: string }>>('deleted_ids', []),
+        SiralBridge.getData('deleted_acte_ids', []),
+        SiralBridge.getData('deleted_cr_ids', []),
+        SiralBridge.getData('deleted_mec_ids', []),
+      ]);
       return {
-        success: false,
-        timestamp: new Date().toISOString(),
-        action: 'error',
-        error: error instanceof Error ? error.message : 'Erreur inconnue',
+        ...data,
+        // Limités à CE contentieux (+ vestiges globaux) : un id supprimé
+        // ailleurs ne doit pas atteindre l'enquête homonyme d'ici.
+        deletedIds: scopeEnqueteTombstones(enq, id),
+        deletedActeIds: tombIds(acte),
+        deletedCRIds: tombIds(cr),
+        deletedMECIds: tombIds(mec),
       };
-    } finally {
-      this.isSync = false;
-      this.notifyStatus();
-      moniteur.fin();
-    }
-  }
-
-  // ──────────── DATA I/O ────────────
-
-  private prefix(key: string): string {
-    return `ctx_${this.contentieuxId}_${key}`;
-  }
-
-  private async getLocalData(): Promise<SyncData> {
-    // Les tombstones (deleted_*_ids) sont stockés en clés globales, gérés par
-    // DeletedIdsSyncService qui les maintient synchronisés avec deleted-ids.json.
-    // On les relit ici pour que DataMergeService.mergeEnquetes puisse filtrer
-    // correctement les éléments supprimés (anti-résurrection).
-    const [
-      enquetes,
-      audienceResultats,
-      customTags,
-      alertRules,
-      alertValidations,
-      deletedEnq,
-      deletedActe,
-      deletedCR,
-      deletedMEC,
-    ] = await Promise.all([
-      SiralBridge.getData(this.prefix('enquetes'), []),
-      SiralBridge.getData(this.prefix('audienceResultats'), {}),
-      SiralBridge.getData(this.prefix('customTags'), []),
-      SiralBridge.getData(this.prefix('alertRules'), []),
-      SiralBridge.getData(this.prefix('alertValidations'), {}),
-      SiralBridge.getData<Array<{ id: number; contentieux?: string }>>('deleted_ids', []),
-      SiralBridge.getData<Array<{ id: number }>>('deleted_acte_ids', []),
-      SiralBridge.getData<Array<{ id: number }>>('deleted_cr_ids', []),
-      SiralBridge.getData<Array<{ id: number }>>('deleted_mec_ids', []),
-    ]);
-
-    const toIds = (entries: unknown): number[] =>
-      Array.isArray(entries)
-        ? (entries as Array<{ id: number }>).map(e => e?.id).filter((n): n is number => typeof n === 'number')
-        : [];
-
-    return {
-      enquetes: Array.isArray(enquetes) ? enquetes : [],
-      audienceResultats: audienceResultats || {},
-      customTags: Array.isArray(customTags) ? customTags : [],
-      alertRules: Array.isArray(alertRules) ? alertRules : [],
-      alertValidations: alertValidations || {},
-      // Tombstones d'enquête : limités à CE contentieux (+ vestiges globaux).
-      // Un id supprimé ailleurs ne doit pas faire disparaître l'enquête de même
-      // numéro d'un autre contentieux à la fusion.
-      deletedIds:     scopeEnqueteTombstones(deletedEnq, this.contentieuxId),
-      deletedActeIds: toIds(deletedActe),
-      deletedCRIds:   toIds(deletedCR),
-      deletedMECIds:  toIds(deletedMEC),
-      version: 1,
-    };
-  }
-
-  private async saveLocalData(data: SyncData): Promise<void> {
-    const saveOps = [
-      SiralBridge.setData(this.prefix('enquetes'), data.enquetes),
-      SiralBridge.setData(this.prefix('audienceResultats'), data.audienceResultats),
-      SiralBridge.setData(this.prefix('customTags'), data.customTags),
-      SiralBridge.setData(this.prefix('alertRules'), data.alertRules),
-    ];
-
-    if (data.alertValidations) {
-      const local = await SiralBridge.getData(this.prefix('alertValidations'), {});
-      saveOps.push(SiralBridge.setData(this.prefix('alertValidations'), { ...local, ...data.alertValidations }));
-    }
-
-    await Promise.all(saveOps);
-
-    // Propager les tombstones fraîchement fusionnés vers les clés globales
-    // pour que les prochaines fusions per-contentieux en tiennent compte
-    // immédiatement, sans attendre le prochain DeletedIdsSyncService.
-    // Enquêtes : on RATTACHE le contentieux courant aux ids propagés — sans
-    // quoi ils redeviendraient des vestiges globaux (valant partout) et
-    // rouvriraient la porte à la suppression croisée que cette voie corrige.
-    await this.mergeTombstonesToLocal('deleted_ids',      data.deletedIds, this.contentieuxId);
-    await this.mergeTombstonesToLocal('deleted_acte_ids', data.deletedActeIds);
-    await this.mergeTombstonesToLocal('deleted_cr_ids',   data.deletedCRIds);
-    await this.mergeTombstonesToLocal('deleted_mec_ids',  data.deletedMECIds);
-
-    // Mettre à jour le ContentieuxManager
-    ContentieuxManager.getInstance().replaceData(this.contentieuxId, {
-      enquetes: data.enquetes,
-      customTags: data.customTags,
-      alertRules: data.alertRules,
-      alertValidations: data.alertValidations || {},
-      audienceResultats: data.audienceResultats,
-    });
-
-    // Depuis que la première sync ne bloque plus le démarrage, le store
-    // d'enquêtes peut être initialisé AVANT l'arrivée du premier pull : on le
-    // prévient explicitement (le listener du ContentieuxManager ignore, à
-    // dessein, les changements du contentieux actif).
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('siral-pull-applied', {
-        detail: { contentieuxId: this.contentieuxId },
-      }));
-    }
-  }
-
-  /** Union locale + IDs fournis par le merge, en conservant la date la plus
-   *  récente. L'appel est non bloquant si `ids` est vide/undefined. */
-  private async mergeTombstonesToLocal(key: string, ids: number[] | undefined, contentieux?: string): Promise<void> {
-    if (!ids || ids.length === 0) return;
-    type Tomb = { id: number; contentieux?: string; deletedAt: string };
-    const existing = await SiralBridge.getData<Tomb[]>(key, []);
-    const arr = Array.isArray(existing) ? existing : [];
-    // Enquêtes (contentieux fourni) : clé = (contentieux, id) — un même id vit
-    // dans plusieurs contentieux. Autres : clé = id (ids uniques).
-    const keyOf = contentieux
-      ? (t: { id: number; contentieux?: string }) => enqueteTombstoneKey(t)
-      : (t: { id: number }) => String(t.id);
-    const byKey = new Map<string, Tomb>();
-    for (const t of arr) if (t && typeof t.id === 'number') byKey.set(keyOf(t), t);
-    const now = new Date().toISOString();
-    for (const id of ids) {
-      const entry: Tomb = contentieux ? { id, contentieux, deletedAt: now } : { id, deletedAt: now };
-      const k = keyOf(entry);
-      if (!byKey.has(k)) byKey.set(k, entry);
-    }
-    if (byKey.size !== arr.length) {
-      await SiralBridge.setData(key, Array.from(byKey.values()));
-    }
-  }
-
-  private async getServerData(): Promise<{ data: SyncData; metadata: SyncMetadata } | null> {
-    if (!(window as any).siralBridge?.dataSync_pullContentieux) {
-      throw new Error('API dataSync_pullContentieux non disponible');
-    }
-    try {
-      return await (window as any).siralBridge.dataSync_pullContentieux(this.contentieuxId);
-    } catch (error) {
-      if (error instanceof Error && (
-        error.message.includes('Unexpected end of JSON') ||
-        error.message.includes('Unexpected token') ||
-        error.message.includes('is not valid JSON')
-      )) {
-        console.error(`❌ Sync[${this.contentieuxId}]: Fichier serveur corrompu`);
-        this.showToast(`[${this.definition.label}] Fichier serveur corrompu`, 'error');
+    },
+    write: async (value, before) => {
+      await store.write(pickData(value), pickData(before));
+      await mergeTombstonesToLocal('deleted_ids', value.deletedIds, id);
+      await mergeTombstonesToLocal('deleted_acte_ids', value.deletedActeIds);
+      await mergeTombstonesToLocal('deleted_cr_ids', value.deletedCRIds);
+      await mergeTombstonesToLocal('deleted_mec_ids', value.deletedMECIds);
+      await ContentieuxManager.getInstance().replaceData(id, pickData(value));
+      // Le store d'enquêtes peut avoir été initialisé avant l'arrivée de la
+      // version serveur : on le prévient (il recharge depuis la copie locale).
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('siral-pull-applied', { detail: { contentieuxId: id } }));
       }
-      throw error;
-    }
-  }
+    },
+    decode: payload => fromSyncData(((payload as { data?: SyncData } | null)?.data ?? {}) as SyncData),
+    encode: async (value, previous) => {
+      const prev = ((previous as { data?: SyncData } | null)?.data ?? {}) as Partial<SyncData>;
+      const user = await getCurrentUserInfo();
+      const version = (Number(prev.version) || 0) + 1;
+      const metadata: SyncMetadata = {
+        lastModified: new Date().toISOString(),
+        modifiedBy: user.displayName,
+        computerName: user.computerName,
+        version,
+      };
+      // `...prev` : champs du coffre que ce poste ne gère pas (demandes de tags).
+      return { data: { ...prev, ...value, version }, metadata };
+    },
+    normalize: normalizeCtx,
+    // Premier passage de ce poste : arbitrage historique (union par id, la
+    // version la plus récente de chaque enquête).
+    bootstrap: (local, server) =>
+      fromSyncData(DataMergeService.intelligentMerge(toSyncData(local), toSyncData(server)).merged),
+    merge: CTX_MERGE,
+  });
+}
 
-  private async pushToServer(data: SyncData): Promise<void> {
-    if (!(window as any).siralBridge?.dataSync_pushContentieux) {
-      throw new Error('API dataSync_pushContentieux non disponible');
-    }
-
-    // Backup avant push
-    try {
-      const timestamp = new Date().toISOString().replace(/:/g, '-');
-      const backupFilename = `${this.contentieuxId}-backup-${timestamp}.json`;
-      await (window as any).siralBridge?.dataSync_backupContentieux?.(this.contentieuxId, backupFilename);
-    } catch {
-      // Non-bloquant
-    }
-
-    const metadata: SyncMetadata = {
-      lastModified: new Date().toISOString(),
-      modifiedBy: this.currentUser,
-      computerName: this.computerName,
-      version: data.version,
-    };
-
-    // Poser la sentinelle AVANT d'écrire, et la PERSISTER immédiatement (flush) :
-    // sinon la sauvegarde temporisée (throttle) n'atteint pas le disque avant un
-    // push rapide, et un crash pendant l'écriture passerait inaperçu.
-    await SiralBridge.setData(this.sentinelKey(), {
-      timestamp: new Date().toISOString(),
-      user: this.currentUser,
-    });
-    await SiralBridge.flush(this.sentinelKey());
-
-    const success = await (window as any).siralBridge.dataSync_pushContentieux(this.contentieuxId, data, metadata);
-    if (!success) throw new Error('Échec envoi vers serveur');
-
-    // Écriture réussie : lever la sentinelle. clearData (et non setData(null),
-    // refusé par la garde anti-érosion) supprime réellement la clé.
-    await SiralBridge.clearData(this.sentinelKey());
-    this.selfCausedCorruption = false;
-  }
-
-  private sentinelKey(): string {
-    return `ctx_${this.contentieuxId}_sync_write_sentinel`;
-  }
-
-  private async checkWriteSentinel(): Promise<void> {
-    try {
-      const sentinel = await SiralBridge.getData<{ timestamp: string; user: string } | null>(
-        this.sentinelKey(),
-        null
-      );
-      if (sentinel) {
-        this.selfCausedCorruption = true;
-        this.showToast(
-          `[${this.definition.label}] La dernière synchronisation a été interrompue. ` +
-          'Le fichier partagé sera réparé automatiquement si nécessaire.',
-          'error'
-        );
-        // Nettoyer maintenant (réécrite si on re-push). clearData supprime
-        // vraiment la clé — setData(null) était refusé par la garde anti-érosion,
-        // laissant la sentinelle en place et l'alerte se répéter à chaque
-        // démarrage.
-        await SiralBridge.clearData(this.sentinelKey());
-      }
-    } catch {
-      // Non bloquant
-    }
-  }
-
-  // ──────────── CONFLITS & RÉCUPÉRATION ────────────
-
-  /** Résout les conflits avec les décisions de l'utilisateur (mirroring de l'ancien
-   *  DataSyncManager mais sur le fichier app-data.json de ce contentieux). */
-  public async resolveConflicts(
-    conflicts: SyncConflict[],
-    selections: Map<number, ConflictAction>,
-    localData: SyncData,
-    serverData: SyncData
-  ): Promise<void> {
-    this.isSync = true;
-    this.notifyStatus();
-    try {
-      const { merged: resolvedData } = DataMergeService.intelligentMerge(localData, serverData);
-
-      conflicts.forEach((conflict, index) => {
-        const action = selections.get(index) || 'merge';
-        if (conflict.type === 'enquete_deleted' && conflict.enqueteId) {
-          const enqueteId = conflict.enqueteId;
-          if (action === 'keep_server' || action === 'skip') {
-            resolvedData.enquetes = resolvedData.enquetes.filter(e => e.id !== enqueteId);
-          }
-        }
-      });
-
-      await this.saveLocalData(resolvedData);
-      if (this.syncMode === 'read_write') {
-        await this.pushToServer(resolvedData);
-      }
-
-      this.lastSuccessfulSync = new Date().toISOString();
-      this.handleSyncSuccess();
-      this.showToast(`[${this.definition.label}] ${conflicts.length} conflit(s) résolu(s)`, 'success');
-    } finally {
-      this.isSync = false;
-      this.notifyStatus();
-    }
-  }
-
-  /** Liste les fichiers backup de ce contentieux (<contentieux>/backups/). */
-  public async listBackups(): Promise<string[]> {
-    const api = (window as any).siralBridge;
-    if (!api?.dataSync_listContentieuxBackups) return [];
-    try {
-      return await api.dataSync_listContentieuxBackups(this.contentieuxId);
-    } catch {
-      return [];
-    }
-  }
-
-  /** Restaure ce contentieux depuis un de ses backups (écrase local + serveur). */
-  public async restoreFromBackup(filename: string): Promise<boolean> {
-    if (this.isSync) return false;
-    const online = await this.checkServerAccess();
-    if (!online) return false;
-    const api = (window as any).siralBridge;
-    if (!api?.dataSync_readContentieuxBackup) return false;
-
-    this.isSync = true;
-    this.notifyStatus();
-    try {
-      const backup = await api.dataSync_readContentieuxBackup(this.contentieuxId, filename);
-      if (!backup) return false;
-      const data: SyncData = backup.data || backup;
-      await this.saveLocalData(data);
-      if (this.syncMode === 'read_write') {
-        await this.pushToServer(data);
-      }
-      this.lastSuccessfulSync = new Date().toISOString();
-      this.handleSyncSuccess();
-      this.showToast(`[${this.definition.label}] Données restaurées depuis "${filename}"`, 'success');
-      return true;
-    } catch (error) {
-      console.error(`❌ Sync[${this.contentieuxId}]: Échec restauration backup:`, error);
-      return false;
-    } finally {
-      this.isSync = false;
-      this.notifyStatus();
-    }
-  }
-
-  /** Force l'écriture des données locales sur le serveur (réparation manuelle). */
-  public async repairWithLocalData(): Promise<boolean> {
-    if (this.isSync) return false;
-    if (this.syncMode !== 'read_write') return false;
-    const online = await this.checkServerAccess();
-    if (!online) return false;
-
-    this.isSync = true;
-    this.notifyStatus();
-    try {
-      const localData = await this.getLocalData();
-      await this.pushToServer(localData);
-      this.selfCausedCorruption = false;
-      this.lastSuccessfulSync = new Date().toISOString();
-      this.handleSyncSuccess();
-      this.showToast(`[${this.definition.label}] Serveur réparé avec vos données locales`, 'success');
-      return true;
-    } catch (error) {
-      console.error(`❌ Sync[${this.contentieuxId}]: Échec réparation serveur:`, error);
-      return false;
-    } finally {
-      this.isSync = false;
-      this.notifyStatus();
-    }
-  }
-
-  // ──────────── UTILITIES ────────────
-
-  private async identifyUser(): Promise<void> {
-    try {
-      if ((window as any).siralBridge?.getCurrentUser) {
-        const info = await (window as any).siralBridge.getCurrentUser();
-        this.currentUser = info.displayName;
-        this.computerName = info.computerName;
-      }
-    } catch {}
-  }
-
-  private async checkServerAccess(): Promise<boolean> {
-    try {
-      if (!(window as any).siralBridge?.dataSync_checkContentieuxAccess) {
-        this.isOnline = false;
-        return false;
-      }
-      this.isOnline = await (window as any).siralBridge.dataSync_checkContentieuxAccess(this.contentieuxId);
-      this.notifyStatus();
-      return this.isOnline;
-    } catch {
-      this.isOnline = false;
-      this.notifyStatus();
-      return false;
-    }
-  }
-
-  private startAutoSync(): void {
-    if (this.syncInterval) clearInterval(this.syncInterval);
-    this.syncInterval = setInterval(async () => {
-      if (this.isInBackoff() || this.isSync) return;
-      if (!this.isOnline) await this.checkServerAccess();
-      if (this.isOnline) await this.performSync();
-    }, this.SYNC_INTERVAL_MS);
-  }
-
-  private isInBackoff(): boolean {
-    if (!this.backoffUntil) return false;
-    if (new Date() < this.backoffUntil) return true;
-    this.backoffUntil = null;
-    this.consecutiveFailures = 0;
-    return false;
-  }
-
-  private handleSyncFailure(): void {
-    this.consecutiveFailures++;
-    if (this.consecutiveFailures >= this.MAX_FAILURES) {
-      this.backoffUntil = new Date(Date.now() + this.BACKOFF_TIME);
-    }
-    this.notifyStatus();
-  }
-
-  private handleSyncSuccess(): void {
-    this.consecutiveFailures = 0;
-    this.backoffUntil = null;
-    this.notifyStatus();
-  }
-
-  private showToast(message: string, type: 'success' | 'info' | 'error'): void {
-    this.toastCallback?.(message, type);
-  }
-
-  private notifyStatus(): void {
-    const status = this.getStatus();
-    for (const listener of this.statusListeners) {
-      try { listener(this.contentieuxId, status); } catch {}
-    }
+function toResult(o: SyncOutcome): SyncResult {
+  const timestamp = new Date().toISOString();
+  switch (o.status) {
+    case 'ok':
+      return { success: true, timestamp, action: o.pulled || o.pushed ? 'auto_merged' : 'no_conflicts' };
+    case 'offline':
+      return { success: false, timestamp, action: 'error', error: 'Serveur inaccessible' };
+    case 'inactive':
+      return { success: false, timestamp, action: 'error', error: 'Contentieux non chargé' };
+    default:
+      return { success: false, timestamp, action: 'error', error: o.error };
   }
 }
 
-// ──────────────────────────────────────────────
-// MULTI SYNC MANAGER
-// ──────────────────────────────────────────────
+// ─── Gestionnaire ────────────────────────────────────────────────────────────
 
-/**
- * Orchestre la synchronisation de tous les contentieux accessibles.
- * Singleton qui gère N ContentieuxSyncInstance.
- */
 export class MultiSyncManager {
   private static instance: MultiSyncManager;
-  private instances = new Map<ContentieuxId, ContentieuxSyncInstance>();
-  private toastCallback: ((message: string, type: 'success' | 'info' | 'error') => void) | null = null;
+  private ids: ContentieuxId[] = [];
+  private currentUser = 'Utilisateur Inconnu';
 
   private constructor() {}
 
@@ -692,185 +252,131 @@ export class MultiSyncManager {
   }
 
   /**
-   * Initialise toutes les instances de sync.
-   * Appelé après que le UserManager et ContentieuxManager sont prêts.
+   * Enregistre les canaux (contentieux accessibles + données partagées) et
+   * démarre la boucle du moteur. Ne synchronise rien elle-même : le premier
+   * passage est `syncEngine.initialSync` (cf. useUserStore).
    */
   public async initialize(
     definitions: ContentieuxDefinition[],
     accessibleIds: ContentieuxId[],
     syncModes: Map<ContentieuxId, 'read_write' | 'read_only'>
   ): Promise<void> {
-    // Arrêter les instances précédentes
     this.stopAll();
+    if (!SiralBridge.isAvailable()) return;
+
+    getCurrentUserInfo().then(u => { this.currentUser = u.displayName; }).catch(() => {});
 
     for (const def of definitions) {
       if (!accessibleIds.includes(def.id)) continue;
-      const mode = syncModes.get(def.id) || 'read_only';
-
-      const instance = new ContentieuxSyncInstance(def.id, def, mode);
-      if (this.toastCallback) instance.setToastCallback(this.toastCallback);
-
-      this.instances.set(def.id, instance);
+      registerContentieux(def.id, def, syncModes.get(def.id) || 'read_only');
+      this.ids.push(def.id);
     }
 
-    // Avant de lancer les sync per-contentieux, on tire les tombstones
-    // globaux depuis deleted-ids.json. Indispensable pour que le premier
-    // cycle per-contentieux voie les suppressions faites par d'autres postes
-    // et ne ressuscite pas les éléments correspondants.
-    try {
-      await deletedIdsSyncService.sync();
-    } catch {}
-
-    // Initialiser les instances de sync avec un délai progressif entre chaque
-    // pour éviter un pic de charge I/O au démarrage ou au retour d'app
-    const instances = Array.from(this.instances.values());
-    for (let i = 0; i < instances.length; i++) {
-      if (i > 0) await new Promise(r => setTimeout(r, 1500));
-      try { await instances[i].initialize(); } catch {}
-    }
-
-    // Démarrer les autres pipelines globaux (tag-data.json, audience-data.json,
-    // alerts-data.json legacy, et contentieux-alerts/{id}.json par contentieux).
-    // Chaque service a son propre fichier serveur, sa propre fusion et son
-    // propre timer. alertSyncService reste pour le seed legacy → laissé en
-    // arrière-plan, sera retiré quand tous les postes auront migré.
-    try {
-      await Promise.allSettled([
-        tagSyncService.sync(),
-        audienceSyncService.sync(),
-        alertSyncService.sync(),
-        ...accessibleIds.map(id => contentieuxAlertsSyncService.sync(id)),
-      ]);
-    } catch {}
+    deletedIdsSyncService.startPeriodic();
     tagSyncService.startPeriodic();
     audienceSyncService.startPeriodic();
     alertSyncService.startPeriodic();
-    deletedIdsSyncService.startPeriodic();
-    for (const id of accessibleIds) {
-      contentieuxAlertsSyncService.startPeriodic(id);
-    }
+    for (const id of accessibleIds) contentieuxAlertsSyncService.startPeriodic(id);
+
+    syncEngine.start();
   }
 
   public stopAll(): void {
-    for (const id of this.instances.keys()) {
+    for (const id of this.ids) {
       contentieuxAlertsSyncService.stopPeriodic(id);
+      syncEngine.unregister(channelId(id));
     }
-    for (const instance of this.instances.values()) {
-      instance.stop();
-    }
-    this.instances.clear();
+    this.ids = [];
     tagSyncService.stopPeriodic();
     audienceSyncService.stopPeriodic();
     alertSyncService.stopPeriodic();
     deletedIdsSyncService.stopPeriodic();
+    syncEngine.stop();
   }
 
-  public setToastCallback(cb: (message: string, type: 'success' | 'info' | 'error') => void): void {
-    this.toastCallback = cb;
-    for (const instance of this.instances.values()) {
-      instance.setToastCallback(cb);
-    }
-  }
-
-  /** Déclenche un post-save sync pour un contentieux spécifique */
+  /** Après une sauvegarde locale : transmission groupée au serveur. */
   public triggerPostSaveSync(contentieuxId: ContentieuxId): void {
-    this.instances.get(contentieuxId)?.triggerPostSaveSync();
-  }
-
-  /** Déclenche un sync manuel pour un contentieux spécifique */
-  public async triggerSync(contentieuxId: ContentieuxId): Promise<SyncResult> {
-    const inst = this.instances.get(contentieuxId);
-    if (!inst) {
-      return { success: false, timestamp: new Date().toISOString(), action: 'error', error: 'Contentieux non chargé' };
-    }
-    return inst.triggerSync();
-  }
-
-  /** Déclenche un sync manuel pour tous les contentieux */
-  public async triggerSyncAll(): Promise<Map<ContentieuxId, SyncResult>> {
-    const results = new Map<ContentieuxId, SyncResult>();
-    await Promise.allSettled(
-      Array.from(this.instances.entries()).map(async ([id, inst]) => {
-        results.set(id, await inst.triggerSync());
-      })
-    );
-    return results;
-  }
-
-  /** Retourne le statut de sync d'un contentieux */
-  public getStatus(contentieuxId: ContentieuxId): SyncStatus | null {
-    return this.instances.get(contentieuxId)?.getStatus() || null;
+    if (syncEngine.has(channelId(contentieuxId))) syncEngine.schedule(channelId(contentieuxId), 2000);
   }
 
   /**
-   * Statut consolidé de tous les contentieux, pour l'indicateur global du bandeau.
-   * - online si au moins un contentieux est joignable
-   * - sync en cours si au moins un contentieux synchronise
-   * - dates : la plus récente parmi tous les contentieux
-   * Retourne null tant qu'aucune instance n'existe (affiche « Initialisation… »).
+   * Synchronisation immédiate. Un cycle déjà en cours a pu lire le serveur
+   * avant la dernière écriture d'un collègue (ou de l'attaché) : on l'attend,
+   * puis on en relance un.
+   */
+  public async triggerSync(contentieuxId: ContentieuxId): Promise<SyncResult> {
+    const id = channelId(contentieuxId);
+    if (!syncEngine.has(id)) return toResult({ status: 'inactive' });
+    await syncEngine.flush(id);
+    return toResult(await syncEngine.sync(id));
+  }
+
+  public async triggerSyncAll(): Promise<Map<ContentieuxId, SyncResult>> {
+    const results = new Map<ContentieuxId, SyncResult>();
+    await Promise.all(this.ids.map(async id => { results.set(id, await this.triggerSync(id)); }));
+    return results;
+  }
+
+  public getStatus(contentieuxId: ContentieuxId): SyncStatus | null {
+    const st = syncEngine.getChannelStatus(channelId(contentieuxId));
+    if (!st) return null;
+    return {
+      isOnline: syncEngine.getStatus().online,
+      isSync: st.syncing,
+      lastSyncAttempt: st.lastSyncedAt,
+      lastSuccessfulSync: st.lastSyncedAt,
+      currentUser: this.currentUser,
+    };
+  }
+
+  /**
+   * Statut consolidé pour l'indicateur global : en ligne si le dernier échange
+   * a abouti, synchro en cours si un contentieux synchronise, date la plus
+   * récente. Null tant qu'aucun contentieux n'est enregistré.
    */
   public getAggregateStatus(): SyncStatus | null {
-    const statuses = Array.from(this.instances.values()).map(i => i.getStatus());
+    const statuses = this.ids.map(id => this.getStatus(id)).filter((s): s is SyncStatus => !!s);
     if (statuses.length === 0) return null;
     const mostRecent = (dates: Array<string | null>): string | null =>
       dates.filter((d): d is string => !!d).sort().reverse()[0] || null;
     return {
-      isOnline: statuses.some(s => s.isOnline),
+      isOnline: statuses[0].isOnline,
       isSync: statuses.some(s => s.isSync),
       lastSyncAttempt: mostRecent(statuses.map(s => s.lastSyncAttempt)),
       lastSuccessfulSync: mostRecent(statuses.map(s => s.lastSuccessfulSync)),
-      currentUser: statuses[0].currentUser,
+      currentUser: this.currentUser,
     };
   }
 
-  /** Résout les conflits d'un contentieux (décisions utilisateur). */
-  public async resolveConflicts(
-    contentieuxId: ContentieuxId,
-    conflicts: SyncConflict[],
-    selections: Map<number, ConflictAction>,
-    localData: SyncData,
-    serverData: SyncData
-  ): Promise<void> {
-    const inst = this.instances.get(contentieuxId);
-    if (!inst) throw new Error('Contentieux non chargé');
-    return inst.resolveConflicts(conflicts, selections, localData, serverData);
-  }
-
-  /** Liste les backups d'un contentieux. */
+  /** Versions antérieures du coffre d'un contentieux (historique serveur). */
   public async listBackups(contentieuxId: ContentieuxId): Promise<string[]> {
-    return this.instances.get(contentieuxId)?.listBackups() ?? [];
+    try {
+      return (await window.siralBridge?.dataSync_listContentieuxBackups?.(contentieuxId)) ?? [];
+    } catch {
+      return [];
+    }
   }
 
-  /** Restaure un contentieux depuis un de ses backups. */
+  /** Restaure une version antérieure : elle devient la version serveur ET locale. */
   public async restoreFromBackup(contentieuxId: ContentieuxId, filename: string): Promise<boolean> {
-    const inst = this.instances.get(contentieuxId);
-    return inst ? inst.restoreFromBackup(filename) : false;
+    try {
+      const backup = await window.siralBridge?.dataSync_readContentieuxBackup?.(contentieuxId, filename);
+      if (!backup) return false;
+      const data = ((backup as { data?: SyncData }).data ?? backup) as SyncData;
+      return await syncEngine.replace<CtxContent>(channelId(contentieuxId), () => fromSyncData(data));
+    } catch (error) {
+      console.error(`❌ Sync[${contentieuxId}]: Échec restauration`, error);
+      return false;
+    }
   }
 
-  /** Répare le fichier serveur d'un contentieux avec les données locales. */
+  /** Impose la copie locale au serveur (réparation manuelle). */
   public async repairWithLocalData(contentieuxId: ContentieuxId): Promise<boolean> {
-    const inst = this.instances.get(contentieuxId);
-    return inst ? inst.repairWithLocalData() : false;
-  }
-
-  /** Vérifie si au moins une sync est en cours */
-  public isAnySyncing(): boolean {
-    for (const inst of this.instances.values()) {
-      if (inst.getIsSync()) return true;
-    }
-    return false;
-  }
-
-  /** Ajoute un listener de statut sur tous les contentieux */
-  public addStatusListener(listener: (contentieuxId: ContentieuxId, status: SyncStatus) => void): void {
-    for (const inst of this.instances.values()) {
-      inst.addStatusListener(listener);
-    }
-  }
-
-  public removeStatusListener(listener: (contentieuxId: ContentieuxId, status: SyncStatus) => void): void {
-    for (const inst of this.instances.values()) {
-      inst.removeStatusListener(listener);
+    try {
+      return await syncEngine.replace<CtxContent>(channelId(contentieuxId), local => local);
+    } catch (error) {
+      console.error(`❌ Sync[${contentieuxId}]: Échec réparation`, error);
+      return false;
     }
   }
 }

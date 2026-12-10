@@ -24,28 +24,14 @@ import {
   buildMetadata,
   emitSyncCompleted,
 } from './globalSyncCommon';
+import { syncEngine, vaultSegment } from './engine/SyncEngine';
+import { withMetadata, METADATA_FIELDS } from './engine/localStore';
 
 const LOCAL_KEY_PREFIX = 'user_preferences_';
 const PUSH_DEBOUNCE_MS = 800;
-const PERIODIC_SYNC_MS = 60_000;
+const CHANNEL = 'user-prefs';
 
 const localKey = (username: string) => `${LOCAL_KEY_PREFIX}${username}`;
-
-function isAvailable(): boolean {
-  return typeof window !== 'undefined'
-    && !!window.siralBridge?.globalSync_pullUserPreferences
-    && !!window.siralBridge?.globalSync_pushUserPreferences;
-}
-
-async function pullServer(username: string): Promise<UserPreferencesFile | null> {
-  if (!window.siralBridge?.globalSync_pullUserPreferences) return null;
-  return (await window.siralBridge.globalSync_pullUserPreferences(username)) || null;
-}
-
-async function pushServer(username: string, payload: UserPreferencesFile): Promise<boolean> {
-  if (!window.siralBridge?.globalSync_pushUserPreferences) return false;
-  return await window.siralBridge.globalSync_pushUserPreferences(username, payload);
-}
 
 async function readLocal(username: string): Promise<UserPreferencesFile | null> {
   const raw = await SiralBridge.getData<UserPreferencesFile | null>(localKey(username), null);
@@ -71,20 +57,12 @@ function empty(username: string): UserPreferencesFile {
   };
 }
 
-/** Fusion last-write-wins par updatedAt. Conserve la valeur la plus récente pour chaque clé. */
-function mergeLatest(a: UserPreferencesFile | null, b: UserPreferencesFile | null): UserPreferencesFile | null {
-  if (!a) return b;
-  if (!b) return a;
-  return Date.parse(a.updatedAt || '') >= Date.parse(b.updatedAt || '') ? a : b;
-}
+/** Contenu des préférences, hors métadonnées d'envoi. */
+type Prefs = Omit<UserPreferencesFile, typeof METADATA_FIELDS[number]>;
 
 export class UserPreferencesSyncService {
   private static instance: UserPreferencesSyncService;
   private currentUsername: string | null = null;
-  private pushTimer: ReturnType<typeof setTimeout> | null = null;
-  private periodicTimer: ReturnType<typeof setInterval> | null = null;
-  private inFlight: Promise<void> | null = null;
-  private dirty = false;
 
   static getInstance(): UserPreferencesSyncService {
     if (!UserPreferencesSyncService.instance) {
@@ -96,36 +74,56 @@ export class UserPreferencesSyncService {
   /** Doit être appelé au login ou à chaque changement d'utilisateur connecté. */
   setCurrentUser(username: string | null): void {
     this.currentUsername = username || null;
+    this.register();
   }
 
-  startPeriodic(): void {
-    if (this.periodicTimer) return;
-    this.periodicTimer = setInterval(() => {
-      this.sync().catch(err => console.error('UserPrefsSync.periodic', err));
-    }, PERIODIC_SYNC_MS);
+  /**
+   * Canal du moteur de synchronisation : coffre personnel
+   * `user-prefs-<utilisateur>`. Le contenu échangé exclut les métadonnées
+   * (version, auteur, date), réécrites à chaque envoi.
+   */
+  private register(): void {
+    if (syncEngine.has(CHANNEL)) return;
+    const strip = (f: unknown): Prefs => {
+      const out = { ...((f || {}) as Record<string, unknown>) };
+      for (const k of METADATA_FIELDS) delete out[k];
+      return out as Prefs;
+    };
+    syncEngine.register<Prefs>({
+      id: CHANNEL,
+      label: 'Préférences',
+      vault: () => (this.currentUsername ? `user-prefs-${vaultSegment(this.currentUsername)}` : null),
+      read: async () => {
+        const u = this.currentUsername!;
+        const raw = await SiralBridge.getData<UserPreferencesFile | null>(localKey(u), null);
+        if (SiralBridge.didReadFail(localKey(u))) throw new Error('Lecture locale impossible (préférences)');
+        return strip(raw || empty(u));
+      },
+      write: async (value) => {
+        const u = this.currentUsername!;
+        const before = (await readLocal(u)) || empty(u);
+        const meta = Object.fromEntries(METADATA_FIELDS.map(k => [k, before[k]]));
+        await SiralBridge.applySync(localKey(u), before, { ...meta, ...value } as UserPreferencesFile);
+      },
+      decode: strip,
+      encode: (v, prev) => withMetadata(v, prev),
+      // Premier passage d'un poste : les préférences du serveur font foi.
+      bootstrap: (_l, s) => s,
+      afterApply: () => emitSyncCompleted('userPreferences'),
+    });
   }
 
-  stopPeriodic(): void {
-    if (this.periodicTimer) {
-      clearInterval(this.periodicTimer);
-      this.periodicTimer = null;
-    }
-  }
+  /** Le moteur assure la synchronisation périodique de tous les canaux. */
+  startPeriodic(): void { this.register(); }
+  stopPeriodic(): void { /* cycle global du moteur */ }
 
-  /** Lit les préférences (memo local puis serveur au besoin). */
+  /** Lit les préférences (copie locale, à défaut après une synchronisation). */
   async getPreferences(): Promise<UserPreferencesFile | null> {
     if (!this.currentUsername) return null;
     const local = await readLocal(this.currentUsername);
     if (local) return local;
-    // Pas encore en local : tenter un pull serveur
-    if (isAvailable()) {
-      const server = await pullServer(this.currentUsername);
-      if (server) {
-        await writeLocal(this.currentUsername, server);
-        return server;
-      }
-    }
-    return null;
+    await this.sync();
+    return readLocal(this.currentUsername);
   }
 
   /**
@@ -616,63 +614,16 @@ export class UserPreferencesSyncService {
   }
 
   async sync(): Promise<void> {
-    if (!isAvailable() || !this.currentUsername) return;
-    if (this.inFlight) {
-      await this.inFlight;
-      return;
-    }
-    this.inFlight = this.performSync().finally(() => {
-      this.inFlight = null;
-    });
-    await this.inFlight;
-  }
-
-  private async performSync(): Promise<void> {
     if (!this.currentUsername) return;
-    try {
-      const [serverFile, localFile] = await Promise.all([
-        pullServer(this.currentUsername),
-        readLocal(this.currentUsername),
-      ]);
-
-      const merged = mergeLatest(localFile, serverFile);
-      if (!merged) {
-        this.dirty = false;
-        return;
-      }
-
-      // Mise à jour locale si le serveur gagne ou s'il n'y avait rien
-      const localChanged = !localFile || Date.parse(merged.updatedAt) > Date.parse(localFile.updatedAt || '');
-      if (localChanged) {
-        await writeLocal(this.currentUsername, merged);
-        emitSyncCompleted('userPreferences');
-      }
-
-      // Pousser si local gagne ou si push explicite
-      const serverNeedsUpdate =
-        !serverFile ||
-        this.dirty ||
-        Date.parse(merged.updatedAt) > Date.parse(serverFile.updatedAt || '');
-
-      if (serverNeedsUpdate) {
-        const ok = await pushServer(this.currentUsername, merged);
-        if (ok) this.dirty = false;
-      } else {
-        this.dirty = false;
-      }
-    } catch (error) {
-      console.error('❌ UserPrefsSync: sync échouée', error);
-    }
+    this.register();
+    await syncEngine.sync(CHANNEL);
   }
 
+  /** Après une modification locale : transmission groupée. */
   schedulePush(): void {
-    this.dirty = true;
-    if (!isAvailable()) return;
-    if (this.pushTimer) clearTimeout(this.pushTimer);
-    this.pushTimer = setTimeout(() => {
-      this.pushTimer = null;
-      this.sync().catch(err => console.error('UserPrefsSync.schedulePush', err));
-    }, PUSH_DEBOUNCE_MS);
+    if (!this.currentUsername) return;
+    this.register();
+    syncEngine.schedule(CHANNEL, PUSH_DEBOUNCE_MS);
   }
 }
 

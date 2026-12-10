@@ -4,6 +4,20 @@
 import { APP_CONFIG } from '../config/constants';
 import { MigrationManager, CURRENT_VERSION } from '../migrations/migrationManager';
 import { StorageValidator } from './storage/validator';
+import { merge3, deepEqual, Merge3Options } from './dataSync/engine/merge3';
+
+/**
+ * Fenêtre pendant laquelle une écriture applicative est « rebasée » sur la
+ * dernière version apportée par la synchronisation (cf. applySync).
+ */
+const REBASE_WINDOW_MS = 2 * 60_000;
+
+interface RebaseEntry {
+  before: unknown;
+  after: unknown;
+  at: number;
+  opts?: Merge3Options;
+}
 
 class SiralBridgeService {
   private static instance: SiralBridgeService;
@@ -43,7 +57,15 @@ class SiralBridgeService {
         this.crossTab = new BroadcastChannel('siral-data');
         this.crossTab.onmessage = (ev) => {
           const k = ev?.data?.key;
-          if (typeof k === 'string') this.dataCache.delete(k);
+          if (typeof k === 'string') {
+            this.dataCache.delete(k);
+            // Une synchro d'un autre onglet a apporté une version serveur :
+            // les stores en mémoire de CET onglet doivent aussi être rebasés.
+            const rb = ev?.data?.rebase;
+            if (rb && typeof rb === 'object') {
+              this.rebases.set(k, { before: rb.before, after: rb.after, at: Date.now() });
+            }
+          }
         };
       } catch { /* BroadcastChannel indisponible : navigateur ancien */ }
     }
@@ -127,7 +149,47 @@ class SiralBridgeService {
     return this.readFailures.has(key);
   }
 
+  // Dernière version apportée par la synchronisation, par clé.
+  private rebases = new Map<string, RebaseEntry>();
+
+  /**
+   * Écriture par le moteur de synchronisation : `after` (version fusionnée,
+   * serveur faisant foi) remplace `before` (copie locale lue au début du
+   * cycle). Pendant REBASE_WINDOW_MS, toute écriture applicative sur cette
+   * clé est rebasée : un store qui détenait encore en mémoire une copie
+   * d'avant la synchro n'écrase plus les nouveautés du serveur — seules ses
+   * propres éditions (écart à `before`) sont réappliquées sur `after`.
+   */
+  public async applySync<T>(key: string, before: T, after: T, opts?: Merge3Options): Promise<boolean> {
+    this.rebases.set(key, { before, after, at: Date.now(), opts });
+    this.dataCache.set(key, after);
+    try { this.crossTab?.postMessage({ key, rebase: { before, after } }); } catch {}
+    return this.flushValue(key, after);
+  }
+
+  private rebase<T>(key: string, value: T): T {
+    const rb = this.rebases.get(key);
+    if (!rb) return value;
+    if (Date.now() - rb.at > REBASE_WINDOW_MS) { this.rebases.delete(key); return value; }
+    if (value === rb.after || deepEqual(value, rb.after) || deepEqual(value, rb.before)) {
+      // Rien de propre à l'écrivain : la version synchronisée fait foi.
+      return (deepEqual(value, rb.before) ? rb.after : value) as T;
+    }
+    return merge3(rb.before as T, value, rb.after as T, { ...rb.opts, prefer: 'local' }).value;
+  }
+
+  /** Écrit immédiatement une valeur (annule une écriture temporisée en attente). */
+  private async flushValue(key: string, value: unknown): Promise<boolean> {
+    const timeout = this.pendingSaves.get(key);
+    if (timeout) {
+      clearTimeout(timeout);
+      this.pendingSaves.delete(key);
+    }
+    return this.setDataInternal(key, value);
+  }
+
   public async setData<T>(key: string, value: T): Promise<boolean> {
+    value = this.rebase(key, value);
     // Mettre à jour le cache immédiatement
     this.dataCache.set(key, value);
     try { this.crossTab?.postMessage({ key }); } catch {}

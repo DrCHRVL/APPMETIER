@@ -1,72 +1,48 @@
 // utils/dataSync/ContentieuxAlertsSyncService.ts
 //
-// Synchronisation des règles d'alertes partagées par contentieux.
-// Un fichier par contentieux : `contentieux-alerts/{contentieuxId}.json`.
-// Les règles y sont partagées par toute l'équipe d'un contentieux (seuils
-// CR, expiration actes, âge enquête, prolongation, AIR). Seul un magistrat
-// affecté au contentieux ou un admin devrait les éditer (garde UI).
-// Chaque utilisateur s'abonne via `UserPreferencesFile.subscribedContentieuxAlerts`.
+// Règles d'alertes PARTAGÉES d'un contentieux — coffre `ctx-alerts-<id>`.
+// Canal du moteur de synchronisation (un canal par contentieux) : le serveur
+// fait foi, seules les modifications locales en attente y sont réappliquées.
 
-import { SiralBridge } from '@/utils/siralBridge';
 import { AlertRule } from '@/types/interfaces';
 import { ContentieuxAlertsSyncFile } from '@/types/globalSyncTypes';
 import { ContentieuxId } from '@/types/userTypes';
-import { getCurrentUserInfo, buildMetadata, emitSyncCompleted } from './globalSyncCommon';
+import { SiralBridge } from '@/utils/siralBridge';
+import { emitSyncCompleted } from './globalSyncCommon';
+import { syncEngine, vaultSegment } from './engine/SyncEngine';
+import { localStore, asArray, withMetadata } from './engine/localStore';
 
-const PUSH_DEBOUNCE_MS = 800;
-const PERIODIC_SYNC_MS = 45_000;
+type Rules = { rules: AlertRule[] };
 
-function localCacheKey(contentieuxId: ContentieuxId): string {
-  return `shared_alerts_ctx_${contentieuxId}`;
-}
+const channelId = (c: ContentieuxId) => `ctx-alerts:${c}`;
+const localKey = (c: ContentieuxId) => `shared_alerts_ctx_${c}`;
 
-function isServiceAvailable(): boolean {
-  return typeof window !== 'undefined'
-    && !!window.siralBridge?.globalSync_pullContentieuxAlerts
-    && !!window.siralBridge?.globalSync_pushContentieuxAlerts;
-}
-
-function rulesDiffer(a: AlertRule[], b: AlertRule[]): boolean {
-  if (a.length !== b.length) return true;
-  const mapB = new Map(b.map(r => [r.id, r]));
-  return a.some(r => {
-    const match = mapB.get(r.id);
-    return !match || JSON.stringify(match) !== JSON.stringify(r);
+function register(contentieuxId: ContentieuxId): string {
+  const id = channelId(contentieuxId);
+  if (syncEngine.has(id)) return id;
+  const local = localStore<Rules>({
+    rules: { key: localKey(contentieuxId), fallback: [], sanitize: asArray },
   });
-}
-
-async function readLocal(contentieuxId: ContentieuxId): Promise<AlertRule[]> {
-  const raw = await SiralBridge.getData<AlertRule[]>(localCacheKey(contentieuxId), []);
-  return Array.isArray(raw) ? raw : [];
-}
-
-async function writeLocal(contentieuxId: ContentieuxId, rules: AlertRule[]): Promise<void> {
-  await SiralBridge.setData(localCacheKey(contentieuxId), rules);
-}
-
-async function pullServer(contentieuxId: ContentieuxId): Promise<ContentieuxAlertsSyncFile | null> {
-  if (!window.siralBridge?.globalSync_pullContentieuxAlerts) return null;
-  return (await window.siralBridge.globalSync_pullContentieuxAlerts(contentieuxId)) || null;
-}
-
-async function pushServer(contentieuxId: ContentieuxId, payload: ContentieuxAlertsSyncFile): Promise<boolean> {
-  if (!window.siralBridge?.globalSync_pushContentieuxAlerts) return false;
-  return await window.siralBridge.globalSync_pushContentieuxAlerts(contentieuxId, payload);
-}
-
-/** Entrée par contentieux — un état indépendant par id. */
-interface ContentieuxState {
-  serverVersion: number;
-  pushTimer: ReturnType<typeof setTimeout> | null;
-  periodicTimer: ReturnType<typeof setInterval> | null;
-  inFlight: Promise<void> | null;
-  dirty: boolean;
-  initialized: boolean;
+  syncEngine.register<Rules>({
+    id,
+    label: `Alertes ${contentieuxId}`,
+    vault: () => `ctx-alerts-${vaultSegment(contentieuxId)}`,
+    read: local.read,
+    write: local.write,
+    decode: (p) => ({ rules: asArray<AlertRule>((p as Partial<ContentieuxAlertsSyncFile> | null)?.rules) }),
+    encode: (v, prev) => withMetadata({ contentieuxId, rules: v.rules }, prev),
+    // Coffre absent : il n'est créé qu'avec des règles (amorçage explicite,
+    // cf. seedFromLegacy) — jamais vide par simple passage d'un poste.
+    createOnServer: (v) => v.rules.length > 0,
+    // Premier passage d'un poste : les règles partagées du serveur font foi.
+    bootstrap: (_l, s) => s,
+    afterApply: () => emitSyncCompleted(`contentieuxAlerts:${contentieuxId}`),
+  });
+  return id;
 }
 
 export class ContentieuxAlertsSyncService {
   private static instance: ContentieuxAlertsSyncService;
-  private states = new Map<ContentieuxId, ContentieuxState>();
 
   static getInstance(): ContentieuxAlertsSyncService {
     if (!ContentieuxAlertsSyncService.instance) {
@@ -75,186 +51,57 @@ export class ContentieuxAlertsSyncService {
     return ContentieuxAlertsSyncService.instance;
   }
 
-  private getState(contentieuxId: ContentieuxId): ContentieuxState {
-    let state = this.states.get(contentieuxId);
-    if (!state) {
-      state = {
-        serverVersion: 0,
-        pushTimer: null,
-        periodicTimer: null,
-        inFlight: null,
-        dirty: false,
-        initialized: false,
-      };
-      this.states.set(contentieuxId, state);
-    }
-    return state;
-  }
-
-  startPeriodic(contentieuxId: ContentieuxId): void {
-    const state = this.getState(contentieuxId);
-    if (state.periodicTimer) return;
-    state.periodicTimer = setInterval(() => {
-      this.sync(contentieuxId).catch(err =>
-        console.error(`ContentieuxAlertsSync[${contentieuxId}].periodic`, err)
-      );
-    }, PERIODIC_SYNC_MS);
-  }
-
-  stopPeriodic(contentieuxId: ContentieuxId): void {
-    const state = this.getState(contentieuxId);
-    if (state.periodicTimer) {
-      clearInterval(state.periodicTimer);
-      state.periodicTimer = null;
-    }
-  }
+  /** Le moteur assure la synchronisation périodique de tous les canaux. */
+  startPeriodic(contentieuxId: ContentieuxId): void { register(contentieuxId); }
+  stopPeriodic(_contentieuxId: ContentieuxId): void { /* cycle global du moteur */ }
 
   async sync(contentieuxId: ContentieuxId): Promise<void> {
-    if (!isServiceAvailable()) return;
-    const state = this.getState(contentieuxId);
-    if (state.inFlight) {
-      await state.inFlight;
-      return;
-    }
-    state.inFlight = this.performSync(contentieuxId).finally(() => {
-      state.inFlight = null;
-    });
-    await state.inFlight;
+    await syncEngine.sync(register(contentieuxId));
   }
 
-  private async performSync(contentieuxId: ContentieuxId): Promise<void> {
-    const state = this.getState(contentieuxId);
-    try {
-      const [serverFile, localRules] = await Promise.all([
-        pullServer(contentieuxId),
-        readLocal(contentieuxId),
-      ]);
-
-      state.serverVersion = serverFile?.version ?? 0;
-
-      if (serverFile) {
-        if (state.dirty && rulesDiffer(localRules, serverFile.rules)) {
-          // Une édition locale récente est en attente : le local prime, on
-          // pousse au serveur sans écraser le cache local par l'ancien état.
-          const user = await getCurrentUserInfo();
-          const payload: ContentieuxAlertsSyncFile = {
-            ...buildMetadata(state.serverVersion, user),
-            contentieuxId,
-            rules: localRules,
-          };
-          const ok = await pushServer(contentieuxId, payload);
-          if (ok) {
-            state.serverVersion = payload.version;
-            state.dirty = false;
-          }
-        } else {
-          // Pas d'édition locale en attente → le serveur est la source de
-          // vérité. Si le cache local diffère, on l'aligne et on émet un
-          // event de resync pour que l'UI rafraîchisse.
-          if (rulesDiffer(localRules, serverFile.rules)) {
-            await writeLocal(contentieuxId, serverFile.rules);
-            emitSyncCompleted(`contentieuxAlerts:${contentieuxId}`);
-          }
-          state.dirty = false;
-        }
-      } else {
-        // Pas de fichier serveur → on ne fait rien ici ; le seed est
-        // responsable de créer le fichier depuis les clés legacy.
-      }
-
-      state.initialized = true;
-    } catch (error) {
-      console.error(`❌ ContentieuxAlertsSync[${contentieuxId}] sync échouée:`, error);
-    }
-  }
-
-  /**
-   * Persiste un nouveau jeu de règles pour un contentieux. Écrit le cache
-   * local, programme un push serveur et émet un event.
-   */
+  /** Enregistre les règles localement puis les transmet aussitôt. */
   async saveRules(contentieuxId: ContentieuxId, rules: AlertRule[]): Promise<void> {
-    await writeLocal(contentieuxId, rules);
-    const state = this.getState(contentieuxId);
-    state.dirty = true;
+    const id = register(contentieuxId);
+    await SiralBridge.setData(localKey(contentieuxId), rules);
+    await SiralBridge.flush(localKey(contentieuxId));
     emitSyncCompleted(`contentieuxAlerts:${contentieuxId}`);
-    if (!isServiceAvailable()) return;
-
-    // Push immédiat (pas de debounce ici : l'édition de règles est peu fréquente).
-    try {
-      const user = await getCurrentUserInfo();
-      const payload: ContentieuxAlertsSyncFile = {
-        ...buildMetadata(state.serverVersion, user),
-        contentieuxId,
-        rules,
-      };
-      const ok = await pushServer(contentieuxId, payload);
-      if (ok) {
-        state.serverVersion = payload.version;
-        state.dirty = false;
-      }
-    } catch (error) {
-      console.error(`ContentieuxAlertsSync[${contentieuxId}].saveRules`, error);
-    }
+    await syncEngine.sync(id);
   }
 
   /**
-   * Seed idempotent : si le fichier serveur n'existe pas encore pour ce
-   * contentieux, on y pose les règles fournies (issues des clés legacy
-   * `ctx_X_alertRules` ou `alert_rules`). No-op sinon.
-   * Ne doit être appelé que par un utilisateur habilité à créer la config
-   * (magistrat du contentieux ou admin).
+   * Amorce le coffre partagé avec des règles (clés locales historiques ou
+   * défauts), SEULEMENT s'il n'existe pas encore. Renvoie true si ces règles
+   * sont désormais celles du contentieux.
    */
   async seedFromLegacy(contentieuxId: ContentieuxId, rules: AlertRule[]): Promise<boolean> {
-    if (!isServiceAvailable()) return false;
-    const server = await pullServer(contentieuxId);
-    if (server) return false;
-    const user = await getCurrentUserInfo();
-    const state = this.getState(contentieuxId);
-    const payload: ContentieuxAlertsSyncFile = {
-      ...buildMetadata(0, user),
-      contentieuxId,
-      rules,
-    };
-    const ok = await pushServer(contentieuxId, payload);
-    if (ok) {
-      await writeLocal(contentieuxId, rules);
-      state.serverVersion = payload.version;
-      state.dirty = false;
-      emitSyncCompleted(`contentieuxAlerts:${contentieuxId}`);
-    }
-    return ok;
+    const id = register(contentieuxId);
+    const before = await this.getRules(contentieuxId);
+    if (before.length > 0) return false;
+    await SiralBridge.setData(localKey(contentieuxId), rules);
+    await SiralBridge.flush(localKey(contentieuxId));
+    const outcome = await syncEngine.sync(id);
+    if (outcome.status !== 'ok') return false;
+    // Si un autre poste a amorcé entre-temps, ses règles (serveur) ont pris le pas.
+    const after = await this.getRules(contentieuxId);
+    emitSyncCompleted(`contentieuxAlerts:${contentieuxId}`);
+    return after.length === rules.length && after.every((r, i) => r.id === rules[i].id);
   }
 
   async getRules(contentieuxId: ContentieuxId): Promise<AlertRule[]> {
-    return readLocal(contentieuxId);
+    const raw = await SiralBridge.getData<AlertRule[]>(localKey(contentieuxId), []);
+    return Array.isArray(raw) ? raw : [];
   }
 
   schedulePush(contentieuxId: ContentieuxId): void {
-    const state = this.getState(contentieuxId);
-    state.dirty = true;
-    if (!isServiceAvailable()) return;
-    if (state.pushTimer) clearTimeout(state.pushTimer);
-    state.pushTimer = setTimeout(() => {
-      state.pushTimer = null;
-      this.sync(contentieuxId).catch(err =>
-        console.error(`ContentieuxAlertsSync[${contentieuxId}].schedulePush`, err)
-      );
-    }, PUSH_DEBOUNCE_MS);
+    syncEngine.schedule(register(contentieuxId), 800);
   }
 
   async flushPending(contentieuxId: ContentieuxId): Promise<void> {
-    const state = this.getState(contentieuxId);
-    if (state.pushTimer) {
-      clearTimeout(state.pushTimer);
-      state.pushTimer = null;
-      await this.sync(contentieuxId);
-    } else if (state.inFlight) {
-      await state.inFlight;
-    }
+    await syncEngine.flush(register(contentieuxId));
   }
 
   isInitialized(contentieuxId: ContentieuxId): boolean {
-    return this.getState(contentieuxId).initialized;
+    return !!syncEngine.getChannelStatus(channelId(contentieuxId))?.lastSyncedAt;
   }
 }
 

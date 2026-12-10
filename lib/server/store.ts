@@ -173,13 +173,42 @@ function pruneVersions(tj: string, name: string) {
 }
 
 /**
+ * Jeton de version d'un coffre : l'IV de son enveloppe, tiré au hasard à
+ * chaque chiffrement — deux écritures n'ont donc jamais le même jeton, quel
+ * que soit l'écrivain (application, attaché), sans compteur à tenir.
+ */
+export function vaultToken(envelope: VaultEnvelope | null): string | null {
+  if (!envelope) return null
+  return envelope.iv || envelope.receivedAt || null
+}
+
+/** Écriture refusée : le coffre a changé depuis la version sur laquelle le client s'appuie. */
+export class VaultConflictError extends Error {
+  constructor(public readonly current: string | null) {
+    super('Le coffre a changé depuis votre dernière lecture')
+  }
+}
+
+/**
  * Écrit la nouvelle version d'un coffre. L'ancienne version courante est
  * archivée AVANT toute écriture — l'historique ne peut jamais être écrasé.
+ *
+ * `expected` (écriture conditionnelle) : jeton de la version sur laquelle
+ * l'écrivain s'appuie ; `null` = le coffre ne doit pas encore exister. Si le
+ * coffre a changé entre-temps, rien n'est écrit (VaultConflictError) : le
+ * serveur reste l'arbitre, l'écrivain relit et refusionne. Sans `expected`,
+ * écriture inconditionnelle (anciens clients).
  */
-export async function writeVault(tj: string, name: string, envelope: VaultEnvelope, savedBy: string): Promise<{ version: string }> {
+export async function writeVault(
+  tj: string, name: string, envelope: VaultEnvelope, savedBy: string,
+  opts?: { expected?: string | null },
+): Promise<{ version: string, token: string | null }> {
   if (!isSafeName(name)) throw new Error('Nom de coffre invalide')
   return withFileLock(`vault:${tj}:${name}`, async () => {
     const current = readVault(tj, name)
+    if (opts && opts.expected !== undefined && vaultToken(current) !== opts.expected) {
+      throw new VaultConflictError(vaultToken(current))
+    }
     const stamp = new Date().toISOString().replace(/:/g, '_')
     if (current) {
       const vdir = versionsDir(tj, name)
@@ -190,7 +219,7 @@ export async function writeVault(tj: string, name: string, envelope: VaultEnvelo
     }
     const toStore: VaultEnvelope = { ...envelope, receivedAt: new Date().toISOString(), savedBy }
     writeJson(vaultPath(tj, name), toStore)
-    return { version: stamp }
+    return { version: stamp, token: vaultToken(toStore) }
   })
 }
 
