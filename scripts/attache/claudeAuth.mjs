@@ -123,6 +123,8 @@ const AUTH_PATTERNS = [
   /invalid api key/i,
   /authentication[_ ]error/i,
   /oauth token (has )?(expired|been revoked)/i,
+  /oauth session expired/i,
+  /failed to authenticate/i,
   /credit balance is too low/i,
   /unauthorized/i,
 ]

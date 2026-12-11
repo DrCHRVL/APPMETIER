@@ -39,6 +39,7 @@ function attendu(nom, cond, detail) {
 attendu('« Not logged in » est un refus', looksLikeAuthFailure('Not logged in · Please run /login'))
 attendu('« /login isn\'t available » est un refus', looksLikeAuthFailure("/login isn't available in this environment."))
 attendu('jeton expiré est un refus', looksLikeAuthFailure('Error: OAuth token has expired'))
+attendu('session OAuth non rafraîchie est un refus', looksLikeAuthFailure('Failed to authenticate: OAuth session expired and could not be refreshed'))
 attendu('clé invalide est un refus', looksLikeAuthFailure('Invalid API key · Please run /login'))
 attendu('sortie vide : pas un refus', !looksLikeAuthFailure(''))
 // Une vraie réponse de l'attaché peut citer ces mots : elle est longue, on ne
