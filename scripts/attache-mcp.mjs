@@ -41,7 +41,7 @@ import { saveKbEntry, setKbMeta, setKbReflexe, listKb, readKbEntryPage, searchKb
 import { runSubagents } from './attache/subagents.mjs'
 import { listInstructionDossiers, instructionDossierMarkdown } from './attache/instru.mjs'
 import { modifierDossierInstruction, elementInstruction, misEnExamenInstruction, COLLECTIONS_INSTRUCTION } from './attache/instruEcriture.mjs'
-import { enregistrerAudience, resultatAudienceMarkdown, ISSUES_AUDIENCE, DECISIONS_AUDIENCE } from './attache/audience.mjs'
+import { enregistrerAudience, enregistrerAudienceInstruction, resultatAudienceMarkdown, ISSUES_AUDIENCE, DECISIONS_AUDIENCE } from './attache/audience.mjs'
 import { listerEntraide, lireEntraide, statsEntraide, referentielEntraide, creerEntraide, importerEntraide, modifierEntraide, completerEntraide, evenementEntraide, autoriteEntraide, EVENEMENTS_ENTRAIDE } from './attache/entraide.mjs'
 import { listRoutines, upsertRoutine, deleteRoutine } from './attache/routines.mjs'
 import { addProposition, listPropositions, modifierProposition, retirerProposition } from './attache/propositions.mjs'
@@ -87,7 +87,7 @@ const OUTILS_DOSSIER_INTERDITS_RUN_AUTONOME = new Set([
   'ajouter_todo', 'terminer_todo', 'ajouter_natinfs', 'creer_dossier',
   'modifier_dossier', 'archiver_dossier', 'ajouter_mec', 'modifier_mec',
   'enregistrer_audience',
-  'instru_modifier_dossier', 'instru_element', 'instru_mis_en_examen',
+  'instru_modifier_dossier', 'instru_element', 'instru_mis_en_examen', 'instru_enregistrer_audience',
   'entraide_creer', 'entraide_modifier', 'entraide_completer', 'entraide_evenement', 'entraide_autorite', 'entraide_importer',
   'actualiser_description',
   'routine_enregistrer', 'routine_suspendre', 'routine_supprimer',
@@ -654,6 +654,54 @@ RÉSERVÉ à une instruction EXPLICITE du magistrat ; dictée ambiguë (qui est 
       required: ['numero'],
     },
     handler: async (a) => enregistrerAudience(keys, a),
+    write: true,
+  },
+  {
+    name: 'instru_enregistrer_audience',
+    description: `RÉSULTATS D'AUDIENCE d'un dossier d'INSTRUCTION (module instruction) — la même saisie que la page « Archives » du module instruction, suivie de l'ARCHIVAGE du dossier (c'est dans les archives instruction que le résultat se lit et se complète). Le résultat est porté par le dossier d'instruction lui-même.
+Mêmes champs et mêmes règles qu'enregistrer_audience (une ligne par PERSONNE, peines en MOIS ENTIERS, renvois, résultat PARTIEL, complément d'un résultat existant, remplacer:true pour tout réécrire), avec deux différences :
+- les noms sont rattachés aux MIS EN EXAMEN du dossier ; infractions par défaut : les NATINF des chefs de mise en examen, sinon de la saisine in rem ;
+- orientation : l'app n'offre que CRPC, CI, COPJ, CDD, OI — après une information, la case n'est pas évidente : si le magistrat ne l'a pas dite, la lui DEMANDER, ne pas la choisir ; issue "ouverture_information" sans objet.
+numero = n° d'instruction ou de parquet (instru_lister). RÉSERVÉ à une instruction EXPLICITE du magistrat ; dictée ambiguë → demander AVANT d'écrire. Récapituler ensuite la réponse : résultat, rattachements, avertissements.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        numero: { type: 'string', description: 'N° d\'instruction ou de parquet (voir instru_lister)' },
+        issue: { type: 'string', enum: ISSUES_AUDIENCE.filter((x) => x !== 'ouverture_information'), description: 'Défaut "jugement" dès qu\'il y a des personnes' },
+        dateAudience: { type: 'string', description: 'AAAA-MM-JJ — jugement : audience où les décisions ont été rendues ; audience_a_venir : date de l\'audience ; classement : date de la décision (défaut aujourd\'hui)' },
+        dateDefere: { type: 'string', description: 'AAAA-MM-JJ — date de défèrement commune, pour les déférés sans date propre' },
+        nombreDeferes: { type: 'integer', description: 'audience_a_venir SANS personne nommée : nombre de déférés' },
+        personnes: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              nom: { type: 'string', description: 'Nom tel que dicté — rattaché au mis en examen du dossier' },
+              decision: { type: 'string', enum: DECISIONS_AUDIENCE },
+              orientation: { type: 'string', enum: ['CRPC', 'CI', 'COPJ', 'CDD', 'OI'] },
+              defere: { type: 'boolean' },
+              dateDefere: { type: 'string', description: 'AAAA-MM-JJ' },
+              dateRenvoi: { type: 'string', description: 'AAAA-MM-JJ — renvoi : date de la prochaine audience' },
+              prisonFermeMois: { type: 'integer' },
+              sursisProbatoireMois: { type: 'integer' },
+              sursisSimpleMois: { type: 'integer' },
+              amende: { type: 'number', description: 'En euros' },
+              interdictionParaitre: { type: 'boolean', description: 'false la retire' },
+              lieuInterdictionParaitre: { type: 'string' },
+              dureeInterdictionParaitreMois: { type: 'integer' },
+              interdictionGerer: { type: 'boolean', description: 'false la retire' },
+              dureeInterdictionGererMois: { type: 'integer' },
+            },
+            required: ['nom'],
+          },
+        },
+        natinfCodes: { type: 'array', items: { type: 'string' }, description: 'Infractions jugées (natinf_chercher) — défaut : celles du résultat existant, sinon des chefs de mise en examen' },
+        motifClassement: { type: 'string' },
+        remplacer: { type: 'boolean', description: 'Réécrire le résultat au lieu de le compléter' },
+      },
+      required: ['numero'],
+    },
+    handler: async (a) => enregistrerAudienceInstruction(keys, a),
     write: true,
   },
   {
@@ -2026,7 +2074,7 @@ const OUTILS_HORS_CONNECTEUR = new Set(['sous_agents'])
 
 const INSTRUCTIONS_CONNECTEUR = [
   `SIRAL — application métier du parquet (contentieux ${attacheContentieux()}). Tu agis pour le compte du magistrat administrateur, authentifié via OAuth.`,
-  'Points d\'entrée : lister_dossiers (enquêtes) · instru_lister (module instruction ; écritures : instru_modifier_dossier, instru_element, instru_mis_en_examen) · lire_dossier (détail, sections paginées) · enregistrer_audience (résultats d\'audience dictés par le magistrat — défèrements, orientations, peines, relaxes, renvois, classement, OI — puis archivage) · dossier_arborescence puis lire_document (pièces) · pieces_chercher (LOCALISER une information dans les pièces et les fiches sans tout relire) · registre_lire (sommaire pièce par pièce : type, date, personnes, entités, résumé) · registre_recouper (entités partagées entre dossiers, pièces citées) · stats_ecran / stats_synthese / stats_graphique (chiffres et graphiques) · entraide_lister (module Entraide internationale, registre partagé ; écritures : entraide_creer, entraide_evenement, entraide_modifier, entraide_autorite, entraide_importer ; chiffres : entraide_stats).',
+  'Points d\'entrée : lister_dossiers (enquêtes) · instru_lister (module instruction ; écritures : instru_modifier_dossier, instru_element, instru_mis_en_examen ; résultats d\'audience : instru_enregistrer_audience) · lire_dossier (détail, sections paginées) · enregistrer_audience (résultats d\'audience dictés par le magistrat — défèrements, orientations, peines, relaxes, renvois, classement, OI — puis archivage) · dossier_arborescence puis lire_document (pièces) · pieces_chercher (LOCALISER une information dans les pièces et les fiches sans tout relire) · registre_lire (sommaire pièce par pièce : type, date, personnes, entités, résumé) · registre_recouper (entités partagées entre dossiers, pièces citées) · stats_ecran / stats_synthese / stats_graphique (chiffres et graphiques) · entraide_lister (module Entraide internationale, registre partagé ; écritures : entraide_creer, entraide_evenement, entraide_modifier, entraide_autorite, entraide_importer ; chiffres : entraide_stats).',
   'STATISTIQUES — le magistrat lit une PAGE « Statistiques » organisée par ANNÉE (sélecteur en haut) et en quatre sections : Statistiques générales · Types d\'infractions · Résultats d\'audience · Statistiques instruction. Ses chiffres sont ceux de cette page.',
   '  1. Toute question sur « mes statistiques », un chiffre affiché, un écart, une année civile → stats_ecran (annee) : il rend la page CARTE PAR CARTE, avec le titre exact de chaque carte, sa valeur et sa règle de calcul. Une période non calendaire (semestre, trimestre, « depuis mars ») → stats_synthese (du/au). Les années disponibles → stats_annees.',
   '  2. NE JAMAIS RECALCULER un chiffre déjà rendu, ni le reconstituer en additionnant des listes de dossiers : les règles de la page sont subtiles (procédures terminées HORS classements et ouvertures d\'information ; orientations comptées 1 par dossier mais 1 par prévenu en CRPC ; RELAXES comptées à part, hors condamnations et hors moyennes de peine, mais leur défèrement reste compté ; déférements comptés à leur date réelle et non à la date d\'audience ; saisies d\'enquête ≠ confiscations d\'audience ; l\'année en cours s\'arrête au mois courant). Un recalcul « de bon sens » donne un autre nombre que l\'écran — c\'est l\'erreur à ne pas commettre. Reprendre la valeur, et citer la carte d\'où elle vient.',

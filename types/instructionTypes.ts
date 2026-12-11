@@ -6,6 +6,7 @@
 
 import type { Tag } from './interfaces';
 import type { NatinfRef } from './natinf';
+import type { ResultatAudience } from './audienceTypes';
 
 // ──────────────────────────────────────────────
 // CABINET D'INSTRUCTION (configurable depuis l'admin)
@@ -532,6 +533,13 @@ export interface DossierInstruction {
   archived?: boolean;
   /** Date à laquelle le dossier a été archivé (ISO) */
   dateArchivage?: string;
+  /**
+   * Résultat d'audience du dossier (même forme que celui des enquêtes ;
+   * `enqueteId` y porte l'id du dossier). Stocké DANS le dossier pour suivre
+   * sa synchronisation (coffre `instructions-<user>`) et être lisible par le
+   * connecteur.
+   */
+  resultatAudience?: ResultatAudience;
 
   // Métadonnées
   dateCreation: string;

@@ -443,7 +443,20 @@ function AppContent() {
     updateDossier: handleUpdateInstruction,
     deleteDossier: handleDeleteInstruction,
     refresh: refreshInstructions,
+    isLoading: isLoadingInstructions,
   } = useInstructions();
+
+  // Résultats d'audience des dossiers d'instruction : portés par le dossier
+  // (champ `resultatAudience`), projetés dans le store pour la page Archives
+  // et la cartographie. `legacy` en dépendance : l'ancien JSON local, chargé
+  // à part, est migré dans les dossiers dès qu'il est lu.
+  const brancherResultatsInstruction = useInstructionResultatsStore(s => s.brancherDossiers);
+  const legacyResultatsInstruction = useInstructionResultatsStore(s => s.legacy);
+  useEffect(() => {
+    if (isLoadingInstructions) return;
+    brancherResultatsInstruction(instructions, (id, resultatAudience) =>
+      handleUpdateInstruction(id, { resultatAudience }));
+  }, [instructions, isLoadingInstructions, legacyResultatsInstruction, brancherResultatsInstruction, handleUpdateInstruction]);
   const [selectedInstruction, setSelectedInstruction] = useState<DossierInstruction | null>(null);
   const [isEditingInstruction, setIsEditingInstruction] = useState(false);
   // Stub d'alertes instruction (PR3 réimplémentera la génération automatique)
