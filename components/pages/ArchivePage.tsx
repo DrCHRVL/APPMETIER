@@ -649,6 +649,15 @@ export const ArchivePage = ({
                                 </Badge>
                               )}
                               {formatAudienceType(item.id)}
+                              {!isLoading && !hasResultat(ctxId, item.id) && (
+                                <Badge
+                                  variant="outline"
+                                  className="bg-amber-100 text-amber-800 border-amber-300 text-xs px-1.5 py-0"
+                                  title="Archivée sans issue enregistrée (jugement, audience à venir, classement, OI) : à compléter"
+                                >
+                                  Sans issue
+                                </Badge>
+                              )}
                             </div>
                             <div className="text-xs text-gray-500 truncate">
                               {infractionsForEnquete(item)

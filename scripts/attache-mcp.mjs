@@ -41,7 +41,7 @@ import { saveKbEntry, setKbMeta, setKbReflexe, listKb, readKbEntryPage, searchKb
 import { runSubagents } from './attache/subagents.mjs'
 import { listInstructionDossiers, instructionDossierMarkdown } from './attache/instru.mjs'
 import { modifierDossierInstruction, elementInstruction, misEnExamenInstruction, COLLECTIONS_INSTRUCTION } from './attache/instruEcriture.mjs'
-import { enregistrerAudience, resultatAudienceMarkdown, ISSUES_AUDIENCE, DECISIONS_AUDIENCE } from './attache/audience.mjs'
+import { enregistrerAudience, resultatAudienceMarkdown, aUneIssue, ISSUES_AUDIENCE, DECISIONS_AUDIENCE } from './attache/audience.mjs'
 import { listerEntraide, lireEntraide, statsEntraide, referentielEntraide, creerEntraide, importerEntraide, modifierEntraide, completerEntraide, evenementEntraide, autoriteEntraide, EVENEMENTS_ENTRAIDE } from './attache/entraide.mjs'
 import { listRoutines, upsertRoutine, deleteRoutine } from './attache/routines.mjs'
 import { addProposition, listPropositions, modifierProposition, retirerProposition } from './attache/propositions.mjs'
@@ -555,7 +555,7 @@ const TOOLS = [
   },
   {
     name: 'archiver_dossier',
-    description: 'Archive (mode "archiver") ou désarchive (mode "desarchiver") un dossier — même effet que le bouton de l\'app (statut, date d\'archivage, entrée de modification). RÉSERVÉ à une instruction EXPLICITE du magistrat. Réversible.',
+    description: 'Archive (mode "archiver") ou désarchive (mode "desarchiver") un dossier — même effet que le bouton de l\'app (statut, date d\'archivage, entrée de modification). RÉSERVÉ à une instruction EXPLICITE du magistrat. Réversible. REFUSE d\'archiver un dossier sans issue enregistrée (jugement, audience à venir, classement, OI) : « archivé » seul n\'est pas un statut — passer par enregistrer_audience, qui enregistre l\'issue puis archive.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -564,7 +564,12 @@ const TOOLS = [
       },
       required: ['numero', 'mode'],
     },
-    handler: async (a) => archiverDossier(keys, a),
+    handler: async (a) => {
+      if (a?.mode === 'archiver' && !aUneIssue(keys, a.numero)) {
+        throw new Error(`Archivage refusé : ${a.numero} n'a aucune issue enregistrée (jugement, audience à venir, classement, OI). « Archivé » seul n'est pas un statut — utiliser enregistrer_audience, qui enregistre l'issue puis archive.`)
+      }
+      return archiverDossier(keys, a)
+    },
     write: true,
   },
   {

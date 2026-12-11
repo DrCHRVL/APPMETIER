@@ -124,6 +124,15 @@ export class AudienceSyncService {
   private serverVersion = 0;
   private initialized = false;
   private inFlight: Promise<void> | null = null;
+  // Une demande de sync arrivée pendant une sync en vol : on refait un tour
+  // après, sinon l'édition qui l'a demandée n'est poussée qu'au prochain cycle.
+  private rerun = false;
+  // Verrou unique sur le stockage LOCAL des résultats : la sync et les
+  // écritures du store (save/delete/cleanup) font chacune lecture → écriture
+  // complète. Sans sérialisation, une sync qui a lu le local AVANT un
+  // enregistrement le réécrit APRÈS, et efface le résultat qu'on vient de
+  // saisir (OI, CSS…) — en local puis sur le serveur.
+  private localLock: Promise<unknown> = Promise.resolve();
   private dirty = false;
   // Clés fraîchement éditées localement → expiration en ms-epoch.
   // Tant qu'une clé est dans cette table, le merge force la vue locale
@@ -151,13 +160,26 @@ export class AudienceSyncService {
     }
   }
 
+  /** Exécute `fn` seul sur le stockage local des résultats (file d'attente). */
+  runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.localLock.then(fn, fn);
+    this.localLock = run.catch(() => undefined);
+    return run;
+  }
+
   async sync(): Promise<void> {
     if (!isAudienceSyncAvailable()) return;
     if (this.inFlight) {
+      this.rerun = true;
       await this.inFlight;
       return;
     }
-    this.inFlight = this.performSync().finally(() => {
+    this.inFlight = (async () => {
+      do {
+        this.rerun = false;
+        await this.runExclusive(() => this.performSync());
+      } while (this.rerun);
+    })().finally(() => {
       this.inFlight = null;
     });
     await this.inFlight;

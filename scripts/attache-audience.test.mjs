@@ -122,6 +122,13 @@ await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {} })
 const outil = (await rpc('tools/list', {})).result.tools.find((t) => t.name === 'enregistrer_audience')
 attendu('outil enregistrer_audience exposé', Boolean(outil) && outil.inputSchema.properties.personnes?.type === 'array')
 
+// ── archiver_dossier : « archivé » seul n'est pas un statut
+let ra = await call('archiver_dossier', { numero: '2026/000101', mode: 'archiver' })
+attendu('archivage nu refusé (brouillon de saisies seul)', ra.err && /aucune issue enregistrée/.test(ra.text)
+  && lireEnquetes().find((e) => e.id === 1).statut === 'en_cours', ra.text.slice(0, 200))
+ra = await call('archiver_dossier', { numero: '2026/000202', mode: 'archiver' })
+attendu('archivage admis avec une issue (audience à venir)', !ra.err, ra.text.slice(0, 200))
+
 // ── Erreurs : rien n'est écrit
 const avantErreurs = fs.readFileSync(cheminAudience, 'utf8')
 const cas = [

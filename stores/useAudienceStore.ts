@@ -123,7 +123,7 @@ export const useAudienceStore = create<AudienceState>((set, get) => ({
     get().startCleanup();
   },
 
-  saveResultat: async (resultat: ResultatAudience): Promise<boolean> => {
+  saveResultat: async (resultat: ResultatAudience): Promise<boolean> => audienceSyncService.runExclusive(async () => {
     const ctxId = resultat.contentieuxId || LEGACY_CONTENTIEUX_ID;
     const key = buildResultatKey(ctxId, resultat.enqueteId);
     const freshResultats = await readFreshFromStorage();
@@ -146,9 +146,9 @@ export const useAudienceStore = create<AudienceState>((set, get) => ({
       return true;
     }
     throw new Error('Échec de la sauvegarde');
-  },
+  }),
 
-  deleteResultat: async (contentieuxId: string, enqueteId: number): Promise<boolean> => {
+  deleteResultat: async (contentieuxId: string, enqueteId: number): Promise<boolean> => audienceSyncService.runExclusive(async () => {
     const key = buildResultatKey(contentieuxId, enqueteId);
     const freshResultats = await readFreshFromStorage();
     const newResultats = { ...freshResultats };
@@ -166,13 +166,13 @@ export const useAudienceStore = create<AudienceState>((set, get) => ({
       return true;
     }
     throw new Error('Échec de la suppression');
-  },
+  }),
 
   startCleanup: () => {
     // Arrêter un éventuel timer existant avant d'en créer un nouveau
     get().stopCleanup();
 
-    const runCleanup = async () => {
+    const runCleanup = () => audienceSyncService.runExclusive(async () => {
       const { isLoading } = get();
       if (isLoading) return;
 
@@ -189,11 +189,11 @@ export const useAudienceStore = create<AudienceState>((set, get) => ({
       // renvoie sinon un nouvel objet identique à chaque tick (toutes les 30 s).
       if (Object.keys(cleanedResultats).length !== Object.keys(freshResultats).length) {
         set({ resultats: cleanedResultats });
-        siralStorage.createOrUpdate(AUDIENCE_STORAGE_KEY, cleanedResultats);
+        await siralStorage.createOrUpdate(AUDIENCE_STORAGE_KEY, cleanedResultats);
         // Propager le nettoyage (résultats orphelins) vers le serveur commun
         audienceSyncService.schedulePush();
       }
-    };
+    });
 
     const timer = setInterval(runCleanup, CLEANUP_INTERVAL);
     set({ _cleanupTimer: timer });

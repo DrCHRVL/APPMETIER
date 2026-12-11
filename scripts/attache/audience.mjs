@@ -650,6 +650,20 @@ export function resumeResultat(r) {
 }
 
 /** Bloc markdown « Résultat d'audience » de lire_dossier ('' si aucun). */
+/**
+ * Le dossier porte-t-il une issue enregistrée (jugement, audience à venir,
+ * classement, OI) ? Un brouillon de saisies n'en est pas une. Sert de garde à
+ * l'archivage nu : « archivé » seul n'est pas un statut.
+ */
+export function aUneIssue(keys, numero) {
+  const e = resolveEnquete(keys, numero)
+  if (!e) return false
+  const fichier = lireCoffre(keys)
+  const resultats = migrateLegacyResultats(fichier?.audienceResultats || {}).migrated
+  const nature = natureDe(resultats[buildResultatKey(attacheContentieux(), e.id)] || null)
+  return nature !== 'aucun' && nature !== 'brouillon'
+}
+
 export function resultatAudienceMarkdown(keys, numero) {
   try {
     const e = resolveEnquete(keys, numero)
