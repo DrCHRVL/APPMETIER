@@ -120,10 +120,18 @@ export function patchVus(
  * peut ni jeter ce qui vient d'arriver, ni jeter ce qui vient d'être fait ici.
  */
 export function fusionnerAcks(a: RecoupementAcks, b: RecoupementAcks): RecoupementAcks {
+  // Un ack sans date (ou date invalide) — typiquement un ack « legacy » écrit
+  // avant l'existence du champ `at` — vaut -Infini : une décision datée doit
+  // toujours l'emporter sur une décision non datée. Avec Date.parse('') = NaN,
+  // la comparaison `valide >= NaN` renvoyait false et écartait à tort l'ack récent.
+  const horodatage = (s?: string): number => {
+    const t = Date.parse(s || '');
+    return Number.isNaN(t) ? -Infinity : t;
+  };
   const suite: RecoupementAcks = { ...a };
   for (const [id, ack] of Object.entries(b)) {
     const actuel = suite[id];
-    if (!actuel || Date.parse(ack.at || '') >= Date.parse(actuel.at || '')) suite[id] = ack;
+    if (!actuel || horodatage(ack.at) >= horodatage(actuel.at)) suite[id] = ack;
   }
   return suite;
 }
