@@ -185,7 +185,7 @@ export async function prepareOffline(code: string): Promise<void> {
   const codeKey = await importAesKey(await deriveRawKey(code, kdf.salt, kdf.iterations))
   const envelope = await encryptJson(codeKey, liveKeyring, { savedBy: liveIdentity.username })
   const now = new Date()
-  writeBundle({
+  const persisted = writeBundle({
     v: 1,
     identity: liveIdentity,
     tj: liveTj || { id: 'default', name: '' },
@@ -198,6 +198,13 @@ export async function prepareOffline(code: string): Promise<void> {
     keyringFp: keyringFingerprint(liveKeyring),
     stale: false,
   })
+  // writeBundle échoue silencieusement si le stockage est plein ou indisponible
+  // (navigation privée). Sans cette vérification, on annoncerait un poste
+  // « préparé » alors que rien n'est persisté : l'utilisateur ne pourrait pas
+  // déverrouiller hors-ligne le jour où le réseau tombe.
+  if (!persisted) {
+    throw new Error('Impossible d’enregistrer la copie hors-ligne (stockage plein ou navigation privée). Le poste n’a pas été préparé.')
+  }
   // Retenir la clé dérivée : autorise le re-scellage silencieux si les clés
   // tournent plus tard dans la même session (cf. autoRefreshOffline).
   liveOfflineKey = codeKey

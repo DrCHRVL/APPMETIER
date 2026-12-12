@@ -173,6 +173,19 @@ class ContentieuxSyncInstance {
   }
 
   private async performSyncInner(): Promise<SyncResult> {
+    // Garde de ré-entrance : les déclencheurs (debounce post-save, tick 120 s)
+    // testent isSync AVANT leur await, si bien que deux peuvent tous deux
+    // atteindre ici et lancer deux push concurrents (double backup, sentinelle
+    // en désordre). navigator.locks sérialise entre onglets mais est absent de
+    // certains contextes — on resérialise ici, comme DataSyncManager.
+    if (this.isSync) {
+      return {
+        success: false,
+        timestamp: new Date().toISOString(),
+        action: 'error',
+        error: 'Synchronisation déjà en cours',
+      };
+    }
     this.isSync = true;
     this.lastSyncAttempt = new Date().toISOString();
     this.notifyStatus();

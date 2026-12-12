@@ -278,7 +278,11 @@ export function findCrossMatches(
           const normB = normalizePlate(platB);
           if (normB.length < 5) continue;
 
-          const sim = similarity(normA, normB);
+          // Comparaison EXACTE (après canonicalisation), comme pour les
+          // téléphones ci-dessus : en Levenshtein, deux plaques valides à un
+          // caractère d'écart (AA-123-AA vs AA-123-AB) donnent ~0,86 (≥ seuil)
+          // et rapprochaient donc deux véhicules DISTINCTS — un faux recoupement.
+          const sim = normA === normB ? 1 : 0;
           if (sim >= MIN_PLATE_SIMILARITY) {
             matches.push({
               type: 'immatriculation',

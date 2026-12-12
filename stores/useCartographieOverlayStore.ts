@@ -465,19 +465,11 @@ export const useCartographieOverlayStore = create<OverlayState>((set, get) => ({
   },
 
   togglePinMec: (mecId) => {
+    // Délègue à pin/unpin pour une seule source de vérité sur la gestion des
+    // tombstones (évite de ré-implémenter la même logique une 3e fois).
     const id = normalizeMecName(mecId) || mecId;
-    const { pinnedMecIds } = get();
-    if (pinnedMecIds.includes(id)) {
-      set({
-        pinnedMecIds: pinnedMecIds.filter(p => p !== id),
-        deletedPinnedMecIds: appendTombstone(get().deletedPinnedMecIds, id),
-      });
-    } else {
-      const tombs = get().deletedPinnedMecIds || [];
-      const nextTombs = tombs.some(t => t.id === id) ? tombs.filter(t => t.id !== id) : tombs;
-      set({ pinnedMecIds: [...pinnedMecIds, id], deletedPinnedMecIds: nextTombs });
-    }
-    markDirty();
+    if (get().pinnedMecIds.includes(id)) get().unpinMec(mecId);
+    else get().pinMec(mecId);
   },
 
   isPinned: (mecId) => {
