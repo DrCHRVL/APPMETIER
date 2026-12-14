@@ -1,6 +1,7 @@
 /**
  * SIRAL — test de bout en bout des ÉCRITURES dans le module instruction
- * (instru_modifier_dossier, instru_element, instru_mis_en_examen).
+ * (instru_modifier_dossier, instru_element, instru_mis_en_examen,
+ * instru_joindre_document).
  *
  * Fabrique un SIRAL_DATA_DIR réel (trousseau remis, coffre personnel ET coffre
  * de groupe `instructions-*` portant le même dossier), lance
@@ -169,6 +170,22 @@ attendu('lecture : cotes, saisine, victimes, notes, ids', /Cotes : 15/.test(md) 
 // ── Numéro inconnu
 r = await call('instru_modifier_dossier', { numero: 'NOPE', cotes: 1 })
 attendu('dossier inconnu : erreur', r.err)
+
+// ── Joindre un .docx aux pièces (Archive DML), sans écraser un homonyme
+const { zipStore } = await import(`${REPO}/scripts/attache/zip.mjs`)
+const docx = zipStore([{ name: 'word/document.xml', data: Buffer.from('<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Réquisitions sur DML DUPONT</w:t></w:r></w:p></w:body></w:document>') }])
+r = await call('instru_joindre_document', { numero: 'JIRS AC 26/01', nomFichier: 'Réquisitions DML.docx', contenuBase64: docx.toString('base64') })
+attendu('docx joint en DML/', !r.err && r.json.chemin === 'DML/Requisitions_DML.docx', r.text.slice(0, 200))
+const index = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'docs', 'JIRS_AC_26_01', '.index.json'), 'utf8'))
+attendu('index documents tenu (nom d\'origine, catégorie DML)', index.some((d) => d.rel === 'DML/Requisitions_DML.docx' && d.originalName === 'Réquisitions DML.docx' && d.category === 'DML'))
+r = await call('lire_document', { numero: 'JIRS AC 26/01', chemin: 'DML/Requisitions_DML.docx' })
+attendu('docx relu en texte', r.text.includes('Réquisitions sur DML DUPONT'), r.text.slice(0, 200))
+r = await call('instru_joindre_document', { numero: '85103/843/2026', nomFichier: 'Réquisitions DML.docx', contenuBase64: docx.toString('base64') })
+attendu('homonyme non écrasé (suffixe _1)', !r.err && r.json.chemin === 'DML/Requisitions_DML_1.docx', r.text.slice(0, 200))
+r = await call('instru_joindre_document', { numero: 'JIRS AC 26/01', nomFichier: 'acte.docx', contenuBase64: Buffer.from('pas un docx').toString('base64') })
+attendu('contenu non docx refusé', r.err)
+r = await call('instru_joindre_document', { numero: 'JIRS AC 26/01', nomFichier: 'acte.exe', contenuBase64: docx.toString('base64') })
+attendu('extension non admise refusée', r.err)
 
 child.kill()
 fs.rmSync(SCRATCH, { recursive: true, force: true })

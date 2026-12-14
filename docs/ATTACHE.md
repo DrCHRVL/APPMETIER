@@ -39,6 +39,12 @@ le dépôt de pièces. Les outils correspondants du connecteur
 (`remettre_livrable`, `signaler`, `poser_question`, `produire_document`,
 `production_*`, `boite_*`, `depot_*`, `ranger_document`…) n'existent plus.
 
+Seule exception : `instru_joindre_document` joint un fichier rédigé depuis
+Claude web (.docx, .pdf, .odt, .doc ; 10 Mo max, contenu en base64) aux pièces
+d'un dossier d'instruction. Il est rangé dans l'« Archive DML » du dossier,
+original intact et ouvrable depuis l'application. L'outil n'écrase jamais un
+homonyme et reste interdit aux runs autonomes.
+
 Retirés aussi : les **routines** de l'attaché et le **chantier hebdomadaire de
 recoupements** (et sa fenêtre dans l'application). Les tâches récurrentes
 tournent désormais en **tâches planifiées Claude web** (routines claude.ai)
