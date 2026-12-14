@@ -289,10 +289,9 @@ export interface EnqueteWithContext {
 //
 // Les règles d'identité des personnes — normalisation, clé insensible à
 // l'ordre des mots, rapprochement tolérant aux coquilles — vivent désormais
-// dans le module PARTAGÉ lib/recoupements/nomsCore.mjs : la cartographie, le
-// moteur de recoupements et le service attaché doivent fusionner EXACTEMENT
-// les mêmes identités, sinon la veille annonce comme inédit un lien que la
-// carte trace déjà. Elles sont ré-exportées ici avec leur typage historique.
+// dans le module PARTAGÉ lib/recoupements/nomsCore.mjs : la cartographie et
+// le service attaché doivent fusionner EXACTEMENT les mêmes identités.
+// Elles sont ré-exportées ici avec leur typage historique.
 
 import {
   normalizeMecName as normalizeMecNameCore,
@@ -320,8 +319,8 @@ export function sameMecPerson(a: string, b: string, opts?: { allowSubset?: boole
   return sameMecPersonCore(a, b, opts);
 }
 
-/** Même règle, pour des noms DÉJÀ normalisés et découpés — le moteur de
- *  recoupements compare des dizaines de milliers de paires. */
+/** Même règle, pour des noms DÉJÀ normalisés et découpés — pour qui compare
+ *  des dizaines de milliers de paires. */
 export function sameMecPersonTokens(ta: string[], tb: string[], opts?: { allowSubset?: boolean }): boolean {
   return sameMecPersonTokensCore(ta, tb, opts);
 }

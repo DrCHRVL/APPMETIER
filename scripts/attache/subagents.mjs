@@ -2,7 +2,7 @@
  * SIRAL — Attaché de justice · sous-agents (travail en parallèle).
  *
  * L'attaché peut déléguer des sous-tâches INDÉPENDANTES (analyser 20 PDF,
- * balayer les dossiers d'une routine, évaluer un lot de trames) à des instances
+ * balayer un lot de dossiers, évaluer un lot de trames) à des instances
  * Claude exécutées EN PARALLÈLE — même mécanique que les subagents de
  * Claude Code/Cowork, mais bornée à notre périmètre :
  *
@@ -39,7 +39,7 @@ const WEB_TOOLS = ['WebSearch', 'WebFetch']
 
 // Demande DIRECTE du magistrat, jamais bridée pour cause de forfait : les
 // analyses de la carte (« Enrichir », « Détecter les camps ») gardent toute la
-// qualité de leurs sous-agents. Les runs de FOND (routines, étude,
+// qualité de leurs sous-agents. Les runs de FOND (étude,
 // consolidation…) subissent le gouverneur. On reconnaît le run parent par
 // SIRAL_ATTACHE_RUN, propagé au serveur MCP où tourne ce module.
 const DIRECT_RUNS = new Set(['carto'])
@@ -135,7 +135,7 @@ export async function runSubagents({ taches, contexte, modele, effort }) {
   // GOUVERNEUR DE CONSOMMATION — le garde-fou qui manquait : les sous-agents en
   // parallèle sont le PREMIER poste de dépense (≈ 77 %), et rien ne les bridait
   // quand la fenêtre de 5 h du forfait était déjà pleine. Quel que soit
-  // l'appelant (routine, étude, actualisation, carte), si le forfait chauffe on resserre
+  // l'appelant (étude, actualisation, carte), si le forfait chauffe on resserre
   // AUTOMATIQUEMENT le lot — modèle rapide, effort faible, moins de tours, moins
   // de parallélisme — sans jamais bloquer ni perdre de tâche (demande directe
   // dégradée, jamais interrompue). C'est indépendant du mode économe : même

@@ -22,7 +22,7 @@ import { useEnquetesStore } from '@/stores/useEnquetesStore';
 import { useFilterSort } from '@/hooks/useFilterSort';
 import { useInfractionFilter } from '@/hooks/useInfractionFilter';
 import { useDocumentSearch } from '@/hooks/useDocumentSearch';
-import { CompteRendu, DocumentEnquete, Enquete, NewEnqueteData, ProlongationHistoryEntry, Tag, ToDoItem } from '@/types/interfaces';
+import { CompteRendu, Enquete, NewEnqueteData, ProlongationHistoryEntry, Tag, ToDoItem } from '@/types/interfaces';
 import { StorageManager } from '@/utils/storage';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { ToastProvider, useToast } from '@/contexts/ToastContext';
@@ -45,16 +45,6 @@ import { ArchivePage } from '@/components/pages/ArchivePage';
 import type { EnqueteWithContext } from '@/utils/mindmapGraph';
 import { sameMecPerson } from '@/utils/mindmapGraph';
 import { normNumero, numerosProches, findEnqueteParNumero } from '@/utils/numeroDossier';
-import { useRecoupements } from '@/hooks/useRecoupements';
-import {
-  enqueteKey as recoupementEnqueteKey,
-  instructionKey as recoupementInstructionKey,
-} from '@/utils/recoupements/corpus';
-import { RecoupementsModal } from '@/components/recoupements/RecoupementsModal';
-import { useRecoupementActions } from '@/hooks/useRecoupementActions';
-import type { PieceSuspecte, Recoupement } from '@/types/recoupementTypes';
-import { ContentieuxManager } from '@/utils/contentieuxManager';
-import { appendModifications, diffEnqueteUpdates } from '@/utils/modificationLogger';
 import { useTags } from '@/hooks/useTags';
 import { useSections } from '@/hooks/useSections';
 import { useUserServiceOrganization } from '@/hooks/useUserServiceOrganization';
@@ -1083,32 +1073,6 @@ function AppContent() {
   });
   const allKnownMec = knownPersons.names;
 
-  // Contentieux où l'utilisateur est juriste assistant : les dossiers qui y
-  // sont dissimulés aux JA doivent rester hors de la veille de recoupements
-  // (un signal ne doit jamais laisser entrevoir un dossier masqué).
-  const contentieuxJA = useMemo(() => {
-    if (!user || user.globalRole) return new Set<string>();
-    return new Set(
-      (user.contentieux || []).filter(c => c.role === 'ja').map(c => c.contentieuxId as string)
-    );
-  }, [user]);
-
-  // ── Veille de recoupements ────────────────────────────────────────────
-  // Repère, sans rien interrompre, les valeurs communes à plusieurs dossiers
-  // (même personne, même patronyme, même adresse, même ligne…). Purement
-  // informative : elle n'écrit jamais dans un dossier.
-  // Le calcul vit sur le SERVEUR (service attaché, chantier hebdomadaire) :
-  // l'application ne fait que lire le coffre qu'il dépose. Les enquêtes ne lui
-  // servent qu'à retrancher les dossiers dissimulés aux juristes assistants.
-  const recoupements = useRecoupements({
-    enquetesByContentieux: enquetesForSearch,
-    enabled: !isJLDUser,
-    contentieuxJA,
-  });
-  const [showRecoupementsModal, setShowRecoupementsModal] = useState(false);
-  // Les suites qu'on peut donner à un signal : tracer sur la cartographie le
-  // lien qui manque. Ce qui existe déjà n'est jamais reproposé.
-  const { liens: liensRenseignementCarto, creerLien: creerLienRecoupement } = useRecoupementActions();
   // Dossiers créés « ex nihilo » directement sur la cartographie (sans
   // enquête ni instruction source) : doivent être trouvables dans la
   // recherche globale au même titre que les autres dossiers.
@@ -1487,240 +1451,6 @@ function AppContent() {
       })
       .catch(() => showToast(`Dossier « ${numero} » introuvable dans vos enquêtes`, 'info'));
   }, [overboardData, activeContentieux, instructions, showToast, setActiveContentieux, setCurrentView, openLiveEnqueteWhenReady, setSelectedInstruction, setIsEditingInstruction]);
-  // Ouvre l'autre dossier d'un recoupement. On referme la fiche courante :
-  // deux fiches superposées désorientent plus qu'elles n'aident.
-  const handleOuvrirDossierRecoupement = useCallback((signal: Recoupement, dossierKey: string) => {
-    const ref = signal.occurrences.find(o => o.dossier.key === dossierKey)?.dossier;
-    if (!ref) return;
-    setSelectedEnquete(null);
-    handleOpenDossierByNumero(ref.numero);
-  }, [handleOpenDossierByNumero, setSelectedEnquete]);
-
-  /**
-   * Inscrit aux mis en cause une personne que la procédure cite sans l'y avoir
-   * mise. Écriture réelle dans le dossier — donc la seule de toute la veille,
-   * et toujours à la demande expresse du magistrat.
-   *
-   * Trois chemins, selon où vit le dossier :
-   *   · dossier d'instruction  → la personne rejoint les SUSPECTS (une mise en
-   *     examen ne se décide pas depuis un écran de veille) ;
-   *   · enquête du contentieux ouvert → le store, qui journalise et sauvegarde ;
-   *   · enquête d'un autre contentieux → le ContentieuxManager, qui écrit sur
-   *     la bonne clé et refuse de lui-même les contentieux en lecture seule.
-   * Dans tous les cas on vérifie d'abord que la personne n'y figure pas déjà.
-   */
-  const handleAjouterMecRecoupement = useCallback((signal: Recoupement, dossierKey: string, nom: string) => {
-    const ref = signal.occurrences.find(o => o.dossier.key === dossierKey)?.dossier;
-    const propre = (nom || '').trim();
-    if (!ref || propre.length < 2) return;
-
-    if (ref.nature === 'instruction') {
-      const inst = instructions.find(d => d.id === ref.instructionId);
-      if (!inst) { showToast(`Dossier ${ref.numero} introuvable`, 'info'); return; }
-      const presentes = [
-        ...(inst.misEnExamen || []).map(m => m.nom),
-        ...(inst.suspects || []).map(x => x.nom),
-        ...(inst.victimes || []).map(v => v.nom),
-      ];
-      if (presentes.some(n => sameMecPerson(n || '', propre))) {
-        showToast(`${propre} figure déjà dans ${ref.numero}`, 'info');
-        return;
-      }
-      handleUpdateInstruction(inst.id, {
-        suspects: [
-          ...(inst.suspects || []),
-          { id: Date.now(), nom: propre, role: 'Cité dans la procédure (recoupement)' },
-        ],
-      });
-      showToast(`${propre} ajouté aux suspects de ${ref.numero}`, 'success');
-      return;
-    }
-
-    const ctxId = ref.contentieuxId as ContentieuxId | undefined;
-    if (!ctxId || ref.enqueteId == null) { showToast('Dossier non identifié', 'info'); return; }
-
-    const nouveau = {
-      id: Date.now(),
-      nom: propre,
-      role: 'Cité dans la procédure (recoupement)',
-      statut: 'actif',
-    };
-
-    const store = useEnquetesStore.getState();
-    if (store.contentieuxId === ctxId) {
-      const live = store.ownEnquetes.find(e => e.id === ref.enqueteId);
-      if (live) {
-        if ((live.misEnCause || []).some(m => sameMecPerson(m.nom || '', propre))) {
-          showToast(`${propre} figure déjà parmi les mis en cause de ${ref.numero}`, 'info');
-          return;
-        }
-        store.updateEnquete(live.id, { misEnCause: [...(live.misEnCause || []), nouveau] });
-        applyOverboardUpdate(live.id, { misEnCause: [...(live.misEnCause || []), nouveau] }, ctxId);
-        showToast(`${propre} ajouté aux mis en cause de ${ref.numero}`, 'success');
-        return;
-      }
-    }
-
-    // Autre contentieux (ou enquête co-saisie) : on écrit là où le dossier vit.
-    const manager = ContentieuxManager.getInstance();
-    const liste = manager.getEnquetes(ctxId);
-    const cible = liste.find(e => e.id === ref.enqueteId);
-    if (!cible) {
-      showToast(`${ref.numero} n'est pas chargé — ouvrez-le puis réessayez`, 'info');
-      return;
-    }
-    if ((cible.misEnCause || []).some(m => sameMecPerson(m.nom || '', propre))) {
-      showToast(`${propre} figure déjà parmi les mis en cause de ${ref.numero}`, 'info');
-      return;
-    }
-    const updates = { misEnCause: [...(cible.misEnCause || []), nouveau] };
-    const majee = appendModifications(
-      { ...cible, ...updates, dateMiseAJour: new Date().toISOString() },
-      diffEnqueteUpdates(cible, updates),
-    );
-    manager.setEnquetes(ctxId, liste.map(e => (e.id === cible.id ? majee : e)))
-      .then(ok => {
-        if (!ok) { showToast(`${ref.numero} est en lecture seule pour vous`, 'warning'); return; }
-        applyOverboardUpdate(cible.id, updates, ctxId);
-        showToast(`${propre} ajouté aux mis en cause de ${ref.numero}`, 'success');
-      })
-      .catch(() => showToast('Enregistrement impossible', 'error'));
-  }, [instructions, handleUpdateInstruction, applyOverboardUpdate, showToast]);
-
-  /**
-   * Écrit dans une enquête désignée par sa clé de veille (« enq:<ctx>#<id> »),
-   * là où elle vit : le store pour le contentieux ouvert, le
-   * ContentieuxManager sinon (qui refuse de lui-même la lecture seule).
-   * `maj` rend les modifications (null : rien à écrire). Rend false si
-   * l'enquête est introuvable ou l'écriture refusée.
-   */
-  const ecrireEnqueteParCle = useCallback(async (
-    dossierKey: string | null,
-    maj: (e: Enquete) => Partial<Enquete> | null,
-  ): Promise<boolean> => {
-    const m = /^enq:(.+)#(\d+)$/.exec(dossierKey || '');
-    if (!m) return false;
-    const ctxId = m[1] as ContentieuxId;
-    const id = Number(m[2]);
-    const store = useEnquetesStore.getState();
-    if (store.contentieuxId === ctxId) {
-      const live = store.ownEnquetes.find(e => e.id === id);
-      if (live) {
-        const updates = maj(live);
-        if (updates) {
-          store.updateEnquete(id, updates);
-          applyOverboardUpdate(id, updates, ctxId);
-        }
-        return true;
-      }
-    }
-    const manager = ContentieuxManager.getInstance();
-    const liste = manager.getEnquetes(ctxId);
-    const cible = liste.find(e => e.id === id);
-    if (!cible) return false;
-    const updates = maj(cible);
-    if (!updates) return true;
-    const majee = appendModifications(
-      { ...cible, ...updates, dateMiseAJour: new Date().toISOString() },
-      diffEnqueteUpdates(cible, updates),
-    );
-    const ok = await manager.setEnquetes(ctxId, liste.map(e => (e.id === cible.id ? majee : e)));
-    if (ok) applyOverboardUpdate(id, updates, ctxId);
-    return ok;
-  }, [applyOverboardUpdate]);
-
-  /**
-   * Déplace une pièce signalée comme mal classée vers le dossier où elle
-   * semble devoir aller : l'original chiffré change de dossier sur le
-   * serveur (rien n'est réécrit), puis la liste des pièces des deux enquêtes
-   * suit. Toujours à la demande expresse du magistrat, après confirmation.
-   */
-  const handleDeplacerPieceSuspecte = useCallback(async (p: PieceSuspecte) => {
-    if (!window.confirm(`Déplacer « ${p.piece} »\nde ${p.dossier}\nvers ${p.dossierProbable} ?`)) return;
-    let meta: Awaited<ReturnType<typeof window.siralBridge.transferDocument>>;
-    try {
-      meta = await window.siralBridge.transferDocument(p.dossier, p.piece, p.dossierProbable);
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Déplacement impossible', 'error');
-      return;
-    }
-    // La fiche de la pièce dans l'enquête d'origine (à défaut, reconstruite).
-    let fiche: DocumentEnquete | undefined;
-    const origineOk = p.nature === 'instruction' ? true : await ecrireEnqueteParCle(p.dossierKey, (e) => {
-      fiche = (e.documents || []).find(d => d.cheminRelatif === p.piece);
-      return fiche ? { documents: (e.documents || []).filter(d => d.cheminRelatif !== p.piece) } : null;
-    });
-    const nom = meta.rel.split('/').pop() || meta.rel;
-    const ext = (nom.match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
-    const nouvelle: DocumentEnquete = {
-      ...(fiche || {
-        nom,
-        nomOriginal: meta.originalName || nom,
-        extension: ext,
-        taille: meta.size,
-        dateAjout: meta.savedAt,
-        type: (['pdf', 'doc', 'docx', 'odt', 'html', 'msg', 'txt'].includes(ext) ? ext : 'autre') as DocumentEnquete['type'],
-      }),
-      id: Date.now(),
-      cheminRelatif: meta.rel,
-    };
-    const cibleOk = p.natureProbable === 'instruction' ? true : await ecrireEnqueteParCle(p.dossierProbableKey, (e) => (
-      (e.documents || []).some(d => d.cheminRelatif === meta.rel) ? null : { documents: [...(e.documents || []), nouvelle] }
-    ));
-    recoupements.pieceBienClassee(p); // traitée : elle quitte la liste
-    if (origineOk && cibleOk) showToast(`Pièce déplacée vers ${p.dossierProbable}`, 'success');
-    else showToast(`Pièce déplacée sur le serveur ; la liste des pièces de ${!origineOk ? p.dossier : p.dossierProbable} n'a pas pu être mise à jour — ouvrez le dossier pour la rafraîchir`, 'warning');
-  }, [ecrireEnqueteParCle, recoupements, showToast]);
-
-  // Signaux touchant le dossier ouvert — absents s'il n'y a rien à dire.
-  const recoupementsDuDossier = useMemo(() => {
-    if (!selectedEnquete) return undefined;
-    const ctx = selectedEnquete.contentieuxOrigine || currentContentieuxId;
-    if (!ctx) return undefined;
-    const key = recoupementEnqueteKey(ctx, selectedEnquete.id);
-    const signaux = recoupements.parDossier.get(key);
-    if (!signaux || signaux.length === 0) return undefined;
-    return {
-      signaux,
-      nouveaux: recoupements.nouveauxParDossier.get(key) || [],
-      dossierCourant: key,
-      estNouveau: recoupements.estNouveau,
-      estRevenu: recoupements.estRevenu,
-      onOuvrirDossier: handleOuvrirDossierRecoupement,
-      onEcarter: recoupements.ecarter,
-      liens: liensRenseignementCarto,
-      onCreerLien: creerLienRecoupement,
-      onAjouterMec: handleAjouterMecRecoupement,
-      onVus: recoupements.marquerVus,
-    };
-  }, [
-    selectedEnquete, currentContentieuxId, recoupements, handleOuvrirDossierRecoupement,
-    liensRenseignementCarto, creerLienRecoupement, handleAjouterMecRecoupement,
-  ]);
-
-  const recoupementsDeLInstruction = useMemo(() => {
-    if (!selectedInstruction) return undefined;
-    const key = recoupementInstructionKey(selectedInstruction.id);
-    const signaux = recoupements.parDossier.get(key);
-    if (!signaux || signaux.length === 0) return undefined;
-    return {
-      signaux,
-      nouveaux: recoupements.nouveauxParDossier.get(key) || [],
-      dossierCourant: key,
-      estNouveau: recoupements.estNouveau,
-      estRevenu: recoupements.estRevenu,
-      onOuvrirDossier: handleOuvrirDossierRecoupement,
-      onEcarter: recoupements.ecarter,
-      liens: liensRenseignementCarto,
-      onCreerLien: creerLienRecoupement,
-      onAjouterMec: handleAjouterMecRecoupement,
-      onVus: recoupements.marquerVus,
-    };
-  }, [
-    selectedInstruction, recoupements, handleOuvrirDossierRecoupement,
-    liensRenseignementCarto, creerLienRecoupement, handleAjouterMecRecoupement,
-  ]);
-
   const handleToggleSuivi = useCallback((enqueteId: number, type: 'JIRS' | 'PG') => {
     const enquete = enquetesLookupRef.current.find(e => e.id === enqueteId);
     if (!enquete) return;
@@ -2080,11 +1810,6 @@ return (
               onExecute: handleGlobalSearchExecute,
               docSources: enquetesForSearch,
             } : undefined}
-            recoupements={{
-              total: recoupements.signaux.length,
-              nouveaux: recoupements.nouveaux.length,
-              onShow: () => setShowRecoupementsModal(true),
-            }}
           />
           </div>
         </div>
@@ -2451,7 +2176,6 @@ return (
           onTransferEnquete={handleTransferEnquete}
           isSharedEnquete={isSharedEnquete(selectedEnquete.id)}
           attacheAvailable={iaVisible}
-          recoupements={recoupementsDuDossier}
         />
       )}
 
@@ -2480,7 +2204,6 @@ return (
           allKnownNames={allKnownMec}
           knownNameHints={knownNameHints}
           knownPersons={knownPersons}
-          recoupements={recoupementsDeLInstruction}
           enquetePreliminaireOptions={eligiblePrelimEnquetes}
           onOpenEnquetePreliminaire={(enqueteId, ctxId) => {
             const scoped = ctxId ? overboardData.get(ctxId as ContentieuxId) : undefined;
@@ -2497,32 +2220,6 @@ return (
       )}
 
       {/* Modales communes */}
-      {showRecoupementsModal && <RecoupementsModal
-        isOpen={showRecoupementsModal}
-        onClose={() => setShowRecoupementsModal(false)}
-        signaux={recoupements.signaux}
-        ecartes={recoupements.ecartes}
-        estNouveau={recoupements.estNouveau}
-        estRevenu={recoupements.estRevenu}
-        chargement={recoupements.chargement}
-        chantier={recoupements.chantier}
-        detectionEnCours={recoupements.detectionEnCours}
-        onLancerDetection={recoupements.lancerDetection}
-        onOuvrirDossier={(signal, dossierKey) => {
-          setShowRecoupementsModal(false);
-          handleOuvrirDossierRecoupement(signal, dossierKey);
-        }}
-        onEcarter={recoupements.ecarter}
-        onReactiver={recoupements.reactiver}
-        liens={liensRenseignementCarto}
-        onCreerLien={creerLienRecoupement}
-        onAjouterMec={handleAjouterMecRecoupement}
-        onVus={recoupements.marquerVus}
-        piecesSuspectes={recoupements.piecesSuspectes}
-        onPieceBienClassee={recoupements.pieceBienClassee}
-        onDeplacerPiece={handleDeplacerPieceSuspecte}
-      />}
-
       <AlertsModal
         isOpen={showAlertsModal}
         onClose={() => setShowAlertsModal(false)}

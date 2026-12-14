@@ -30,6 +30,8 @@ export function runCategory(run) {
   // mini-fiches du registre : même poste que les descriptions (fil de l'eau)
   if (r === 'registre') return 'descriptions'
   if (r === 'mec') return 'mis-en-cause'
+  // 'routine:…' : anciennes routines in-app, retirées — conservé pour que les
+  // relevés d'usage antérieurs restent lisibles dans « Consommation IA ».
   if (r.startsWith('routine:')) return 'routines'
   if (r === 'carto') return 'carto'
   // historique : anciennes conversations (chat retiré)

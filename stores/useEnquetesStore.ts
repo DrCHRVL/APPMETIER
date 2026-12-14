@@ -436,7 +436,7 @@ export const useEnquetesStore = create<EnquetesState>((set, get) => ({
         // IDENTITÉ STABLE : ce rechargement suit CHAQUE cycle de sync, changement
         // ou pas. Reposer une liste reconstruite à l'identique donnait une
         // nouvelle identité à `enquetes` toutes les ~2 minutes — et tout ce qui
-        // en dépend (index des personnes, veille de recoupements, recherche
+        // en dépend (index des personnes, recherche
         // globale) recalculait pour rien. Si rien n'a bougé, on ne touche rien.
         const inchangees = state.sharedEnquetes.length === shared.length
           && shared.every((e, i) => {

@@ -3,7 +3,7 @@
 // MONITEUR D'ACTIVITÉ — le « gestionnaire des tâches » de SIRAL.
 //
 // Trois volets :
-//  - NAVIGATEUR : ce que fait cet onglet (veille de recoupements, lecture des
+//  - NAVIGATEUR : ce que fait cet onglet (lecture des
 //    pièces, synchronisations), les blocages du thread principal (le « lag »
 //    ressenti) et la mémoire JS ;
 //  - SERVEUR : retard de l'event loop et mémoire du serveur SIRAL ;
@@ -67,7 +67,6 @@ interface AttacheInfo {
 }
 
 const FAMILLE_LIBELLE: Record<ActiviteNavigateur['famille'], string> = {
-  veille: 'Veille de recoupements',
   pieces: 'Pièces',
   sync: 'Synchronisation',
   sauvegarde: 'Sauvegarde',

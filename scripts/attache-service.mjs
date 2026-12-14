@@ -6,7 +6,7 @@
  * clé de l'attaché. Il assure :
  *  - le connecteur Claude web (POST /mcp, relayé par l'app) ;
  *  - les tâches de FOND : ingestion et registre des pièces, flux tendu (CR au
- *    versement), versements, interrogations, rapports, recoupements, routines,
+ *    versement), versements, interrogations, rapports,
  *    apprentissage et étude du corpus ;
  *  - une API HTTP INTERNE (réseau docker uniquement, jamais publiée) pour
  *    l'app Next : actualisations, analyses de la carte, trousseau, statut.
@@ -21,7 +21,7 @@ import { loadKeyring, grantKeyring, revokeKeyring, keyringStatus, allowedScopes 
 import { handleConnectorMessage } from './attache-mcp.mjs'
 import { attacheTj, docServerKey, attacheContentieux, readState, writeState, fixSharedPermissions, writeCollectionEnvelopeRaw, deleteCollectionEnvelopeRaw, writeSingleEnvelopeRaw } from './attache/store.mjs'
 import { audit } from './attache/journal.mjs'
-import { inNightWindow, feuRecoupements, RECOUP_JOUR } from './attache/ordonnancement.mjs'
+import { inNightWindow } from './attache/ordonnancement.mjs'
 import { writeClaudeToken, clearClaudeToken, clearAuthFailure } from './attache/claudeAuth.mjs'
 import { runAgent, checkClaudeCli, testClaudeAuth, agentConfig, sanitizeModel, sanitizeEffort, sanitizePlan, sanitizeCap, sanitizeSignature } from './attache/agent.mjs'
 import { usageSummary } from './attache/usage.mjs'
@@ -30,14 +30,12 @@ import { entretenirFichiersGlobaux } from './attache/global.mjs'
 import { loadContentieux, numeroCanonique } from './attache/dossier.mjs'
 import { donneesDescription, couverturePieces, estimerTotalMs, estimerRedactionMs, observerRedaction, avancement } from './attache/description.mjs'
 import { ingestPass } from './attache/ingest.mjs'
-import { passeRecoupements, dernierResultat } from './attache/recoupements.mjs'
 import { registreFichesStep } from './attache/registre.mjs'
 import { versementsStep } from './attache/versement.mjs'
 import { interrogationsStep } from './attache/interrogation.mjs'
 import { entretenirRapports } from './attache/rapport.mjs'
 import { enfiler as fluxEnfiler, balayer as fluxBalayer, pomper as fluxPomper, fileAttente as fluxFileAttente, FLUX_QUIET_MS } from './attache/flux.mjs'
 import { listPropositions, decideProposition } from './attache/propositions.mjs'
-import { listRoutines, upsertRoutine, deleteRoutine, markRun, dueRoutines } from './attache/routines.mjs'
 import { corpusActesValides, etudeDue, etudePrompt, etudeState, etudeStatus } from './attache/etude.mjs'
 import { MEMORY_BUDGET } from './attache/memory.mjs'
 import { lirePieceEntraide, sauverLecture, lireLectures } from './attache/entraideAnalyse.mjs'
@@ -119,77 +117,6 @@ async function readBody(req, maxBytes = 2 * 1024 * 1024) {
     })
     req.on('error', reject)
   })
-}
-
-// ── Routines du magistrat : exécutées à leur cadence, sérialisées ──
-
-// Une routine n'est PAS un run de chat : elle balaye, délègue à des sous-agents
-// (~8 min chacun) et n'a personne devant l'écran. Elle héritait pourtant du
-// plafond de 20 min d'un run de chat, ce qui la faisait tuer (« délai dépassé
-// (20 min) ») avant qu'elle n'ait déposé son travail. On lui accorde un plafond
-// propre, et le plafond CARTO à celles qui balayent la cartographie : l'analyse
-// transversale lance un sous-agent par dossier — le chat carto a déjà 90 min
-// pour cette raison exacte, une routine qui fait la même chose n'avait que 20.
-const ROUTINE_TIMEOUT_MIN = Number(process.env.SIRAL_ATTACHE_ROUTINE_TIMEOUT_MIN || 60)
-const ROUTINE_TIMEOUT_MS = Math.max(20, ROUTINE_TIMEOUT_MIN) * 60 * 1000
-/** La routine balaye-t-elle la cartographie (analyse transversale) ? */
-const CARTO_ROUTINE_RE = /cartograph|carto\b|transversal|liens? cach|recoupe|rapprochement|renseignement/i
-function routineTimeoutMs(routine) {
-  const texte = `${routine.nom || ''}\n${routine.prompt || ''}`
-  return CARTO_ROUTINE_RE.test(texte)
-    ? Math.max(ROUTINE_TIMEOUT_MS, CARTO_TIMEOUT_MS)
-    : ROUTINE_TIMEOUT_MS
-}
-
-let routineRunning = false
-async function runRoutine(routine, trigger = 'planifiée') {
-  const keys = loadKeyring()
-  if (!keys) return { ok: false, error: 'trousseau non remis' }
-  console.log(`[attache] routine « ${routine.nom} » (${trigger})`)
-  // réserver l'exécution AVANT le run (évite un doublon si le run est long)
-  await markRun(keys, routine.id, null)
-  const prompt = [
-    `ROUTINE « ${routine.nom} » — consigne récurrente définie par le magistrat, exécutée automatiquement :`,
-    '',
-    routine.prompt,
-    '',
-    'OÙ REMETTRE TON TRAVAIL — personne ne lit ta réponse : seul compte ce que tu DÉPOSES dans SIRAL.',
-    '- Ce que tu détectes s\'écrit en PROPOSITION ✓/✗ (proposer_lien, proposer_mec_carto, proposer_dossier_carto,',
-    '  proposer_note_mec, proposer_camp_carto, proposer_mec, proposer_cr, proposer_acte, proposer_trame,',
-    '  proposer_skill, proposer_instructions_projet) : le magistrat tranche dans SIRAL. Une proposition déposée',
-    '  SURVIT même si le run est ensuite interrompu — dépose au fil de l\'eau, ne garde rien pour la fin.',
-    '- Une écriture DIRECTE seulement si la consigne de la routine la demande expressément.',
-    '- Tu ne rédiges pas d\'acte : le magistrat les rédige dans Claude web.',
-  ].join('\n')
-  const timeoutMs = routineTimeoutMs(routine)
-  const result = await runAgent({
-    keys,
-    prompt,
-    runLabel: `routine:${routine.nom}`,
-    title: `Routine ${routine.nom} ${new Date().toISOString().slice(0, 10)}`,
-    timeoutMs,
-    mcpToolTimeoutMs: timeoutMs - 120_000,
-  })
-  await markRun(keys, routine.id, result.ok)
-  await audit(keys, 'routine_executee', { routine: routine.nom, trigger, ok: result.ok, convId: result.convId, erreur: result.error })
-  return { ok: result.ok, convId: result.convId, error: result.error }
-}
-
-async function maybeDueRoutines() {
-  if (routineRunning) return
-  const keys = loadKeyring()
-  if (!keys) return
-  const due = dueRoutines(keys)
-  if (!due.length) return
-  if (await autonomousOnHold(keys, 'routines')) return
-  routineRunning = true
-  try {
-    for (const r of due) {
-      await runRoutine(r).catch((e) => console.error('[attache] routine :', e))
-    }
-  } finally {
-    routineRunning = false
-  }
 }
 
 // ── Apprentissage : consolidation périodique de la mémoire ──
@@ -871,60 +798,6 @@ async function autonomousOnHold(keys, quoi) {
   return true
 }
 
-// ── Chantier de recoupements ──
-//
-// Calcul PUR (aucune IA, aucun jeton) : il ne passe donc ni par le gouverneur
-// du forfait, ni par la file des runs Claude. Une fois par semaine dans la nuit
-// du samedi au dimanche, et à la demande du magistrat à toute heure.
-let recoupementsEnCours = false
-let recoupementsEtape = null
-
-function recoupementsEtat(keys) {
-  const state = readState()
-  return {
-    enCours: recoupementsEnCours,
-    etape: recoupementsEtape,
-    dernierAt: state.recoupementsAt || null,
-    dernierErreur: state.recoupementsErreur || null,
-    jour: RECOUP_JOUR,
-    dernier: keys ? dernierResultat(keys) : null,
-  }
-}
-
-async function lancerRecoupements(origine = 'planifié') {
-  if (recoupementsEnCours) return { ok: false, error: 'chantier déjà en cours' }
-  const keys = loadKeyring()
-  if (!keys) return { ok: false, error: 'trousseau non remis' }
-  recoupementsEnCours = true
-  recoupementsEtape = { etape: 'démarrage' }
-  try {
-    const resultat = await passeRecoupements(keys, {
-      progression: (p) => { recoupementsEtape = p },
-    })
-    await writeState({ recoupementsAt: resultat.calculeAt, recoupementsErreur: null })
-    console.log(`[attache] recoupements (${origine}) : ${resultat.perimetre.dossiers} dossiers, `
-      + `${resultat.perimetre.piecesLues}/${resultat.perimetre.pieces} pièces lues, `
-      + `${resultat.signaux.length} signal(aux) en ${Math.round(resultat.dureeMs / 1000)} s`)
-    return { ok: true, resultat: { ...resultat, signaux: resultat.signaux.length } }
-  } catch (e) {
-    const message = String(e?.message || e)
-    await writeState({ recoupementsErreur: message }).catch(() => {})
-    console.error('[attache] recoupements :', message)
-    return { ok: false, error: message }
-  } finally {
-    recoupementsEnCours = false
-    recoupementsEtape = null
-  }
-}
-
-async function maybeRecoupements() {
-  if (recoupementsEnCours) return
-  if (!loadKeyring()) return
-  const feu = feuRecoupements({ dernierAt: readState().recoupementsAt || null })
-  if (!feu.ok) return
-  await lancerRecoupements('nuit hebdomadaire')
-}
-
 // ── Boucle de relève ──
 const server = http.createServer(async (req, res) => {
   if (!authorized(req)) return json(res, 401, { error: 'Non autorisé' })
@@ -972,18 +845,6 @@ const server = http.createServer(async (req, res) => {
           'carto_histoire',
         ],
       })
-    }
-
-    if (route === 'GET /recoupements') {
-      const master = loadMasterKey()
-      return json(res, 200, recoupementsEtat(master ? loadKeyring() : null))
-    }
-
-    if (route === 'POST /recoupements') {
-      // Déclenchement manuel : à toute heure, la nuit n'a pas à être attendue
-      // quand c'est le magistrat lui-même qui demande.
-      const out = await lancerRecoupements('demande du magistrat')
-      return json(res, out.ok ? 200 : 409, out)
     }
 
     if (route === 'GET /config') {
@@ -1262,40 +1123,6 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { lectures: lireLectures(keys, url.searchParams.get('id') || '') })
     }
 
-    if (route === 'GET /routines') {
-      const keys = loadKeyring()
-      if (!keys) return json(res, 409, { error: 'Trousseau non remis' })
-      return json(res, 200, { routines: listRoutines(keys) })
-    }
-
-    if (route === 'POST /routines') {
-      const keys = loadKeyring()
-      if (!keys) return json(res, 409, { error: 'Trousseau non remis' })
-      const body = await readBody(req)
-      const out = await upsertRoutine(keys, body)
-      await audit(keys, 'routine_enregistree', { nom: body.nom, par: String(body.par || 'admin') })
-      return json(res, 200, { ok: true, ...out })
-    }
-
-    if (route === 'DELETE /routines') {
-      const keys = loadKeyring()
-      if (!keys) return json(res, 409, { error: 'Trousseau non remis' })
-      const id = url.searchParams.get('id') || ''
-      const out = await deleteRoutine(keys, id)
-      return json(res, 200, { ok: true, ...out })
-    }
-
-    if (route === 'POST /routines/run') {
-      const keys = loadKeyring()
-      if (!keys) return json(res, 409, { error: 'Trousseau non remis' })
-      const id = url.searchParams.get('id') || ''
-      const routine = listRoutines(keys).find((r) => r.id === id)
-      if (!routine) return json(res, 404, { error: 'Routine inconnue' })
-      // lancée en fond : la réponse ne bloque pas sur le run
-      runRoutine(routine, 'manuelle').catch((e) => console.error('[attache] routine :', e))
-      return json(res, 202, { ok: true, started: true })
-    }
-
     if (route === 'POST /trames/analyse') {
       const keys = loadKeyring()
       if (!keys) return json(res, 409, { ok: false, error: 'Trousseau non remis' })
@@ -1474,7 +1301,6 @@ const decale = (ms, nom, libelle, fn) => {
   }, ms)
 }
 setInterval(() => {
-  decale(5_000, 'routines', 'routines planifiées', () => maybeDueRoutines())
   decale(10_000, 'apprentissage', 'apprentissage planifié', () => maybeScheduledApprentissage())
   decale(15_000, 'etude', 'étude planifiée', () => maybeScheduledEtude())
   decale(20_000, 'flux', 'flux tendu (file d\'attente)', () => fluxTick())
@@ -1483,7 +1309,6 @@ setInterval(() => {
   decale(105_000, 'versements', 'analyse des versements massifs', () => maybeVersements())
   decale(110_000, 'interrogations', 'interrogation du fonds', () => maybeInterrogations())
   decale(115_000, 'rapports', 'rapports de dossier', () => maybeRapports())
-  decale(120_000, 'recoupements', 'recoupements entre dossiers', () => maybeRecoupements())
   decale(150_000, 'global', 'fichiers globaux', () => maybeGlobaux())
 }, POLL_MINUTES * 60 * 1000)
 writeState({ startedAt: new Date().toISOString() }).catch(() => {})

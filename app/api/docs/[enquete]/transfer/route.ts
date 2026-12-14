@@ -1,6 +1,6 @@
 /**
  * Transfert d'une pièce vers un AUTRE dossier (pièce versée au mauvais
- * endroit, signalée par la veille des recoupements).
+ * endroit, cf. pieces_mal_classees).
  * POST { from, toEnquete, to? } — `toEnquete` : clé serveur du dossier cible ;
  * `to` : chemin dans le dossier cible (défaut : le même). L'original chiffré
  * est déplacé tel quel, le jumeau markdown suit, les deux index sont mis à

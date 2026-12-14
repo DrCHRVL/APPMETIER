@@ -19,7 +19,7 @@ ré-inventer : ce n'est pas une page blanche, c'est un socle à étendre.
 |---|---|---|
 | **Skills** (méthodes réutilisables, divulgation progressive) | ✅ Fait | `skill_lire`, `skills_lister`, `skill_enregistrer` |
 | **Trames** (plans-types de documents) | ✅ Fait (par magistrat) | `trame_lire`, `trames_lister`, `trame_enregistrer` |
-| **Tâches planifiées / scheduled tasks** | ✅ Fait (Routines + brief quotidien) | Paramètres → Attaché IA → Routines |
+| **Tâches planifiées / scheduled tasks** | ✅ Déporté dans Claude web (tâches planifiées avec le connecteur SIRAL ; routines in-app retirées) | claude.ai |
 | **Mémoire persistante** (globale + par dossier) | ✅ Fait | `memoire_noter`, `memoire_dossier_noter` |
 | **Consignes permanentes** (global instructions) | ✅ Fait | Paramètres → « Consignes permanentes » |
 | **Deliverables réels** (documents produits, export PDF/Word, parapheur) | ✅ Fait | Atelier des actes rédigés, `produire_document` |

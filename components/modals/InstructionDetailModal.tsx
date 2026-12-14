@@ -47,9 +47,6 @@ import {
   type EnquetePreliminaireOption,
 } from '../instruction/LierEnquetePreliminaireModal';
 import { CassiopeeImportModal, type CassiopeeImportResult } from './CassiopeeImportModal';
-import { RecoupementHint } from '../recoupements/RecoupementHint';
-import type { Recoupement } from '@/types/recoupementTypes';
-import type { LienExistant, PropositionLien } from '@/utils/recoupements/liens';
 import type { KnownPersonsIndex } from '@/utils/knownPersons';
 import { renderFormattedText } from '@/lib/formatCR';
 import type {
@@ -89,24 +86,6 @@ interface InstructionDetailModalProps {
   enquetePreliminaireOptions?: EnquetePreliminaireOption[];
   /** Ouvre la fiche de l'enquête préliminaire liée (CR, actes, notes). */
   onOpenEnquetePreliminaire?: (enqueteId: number, contentieuxId?: string) => void;
-  /** Veille de recoupements : signaux touchant CE dossier (bandeau replié,
-   *  purement informatif — il n'écrit rien et ne bloque rien). */
-  recoupements?: {
-    signaux: Recoupement[];
-    nouveaux: Recoupement[];
-    dossierCourant: string;
-    estNouveau: (signal: Recoupement) => boolean;
-    estRevenu?: (signal: Recoupement) => boolean;
-    onOuvrirDossier?: (signal: Recoupement, dossierKey: string) => void;
-    onEcarter: (signal: Recoupement) => void;
-    /** Liens de renseignement déjà tracés — ce qui existe n'est pas reproposé. */
-    liens?: LienExistant[];
-    /** Trace sur la cartographie le lien que le signal met en évidence. */
-    onCreerLien?: (proposition: PropositionLien) => void;
-    /** Inscrit la personne aux mis en cause (ou aux suspects) du dossier qui la cite. */
-    onAjouterMec?: (signal: Recoupement, dossierKey: string, nom: string) => void;
-    onVus: (signaux: Recoupement[]) => void;
-  };
 }
 
 type TabKey = 'apercu' | 'mex' | 'victimes' | 'echeances' | 'timeline';
@@ -139,7 +118,6 @@ export const InstructionDetailModal = ({
   knownPersons,
   enquetePreliminaireOptions = [],
   onOpenEnquetePreliminaire,
-  recoupements,
 }: InstructionDetailModalProps) => {
   const { showToast } = useToast();
 
@@ -570,23 +548,6 @@ export const InstructionDetailModal = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* Recoupements avec d'autres dossiers — replié, sous les onglets :
-              on le voit sans jamais buter dessus. */}
-          {recoupements && (
-            <RecoupementHint
-              signaux={recoupements.signaux}
-              nouveaux={recoupements.nouveaux}
-              dossierCourant={recoupements.dossierCourant}
-              estNouveau={recoupements.estNouveau}
-              estRevenu={recoupements.estRevenu}
-              onOuvrirDossier={recoupements.onOuvrirDossier}
-              onEcarter={recoupements.onEcarter}
-              liens={recoupements.liens}
-              onCreerLien={recoupements.onCreerLien}
-              onAjouterMec={recoupements.onAjouterMec}
-              onVus={recoupements.onVus}
-            />
-          )}
           {activeTab === 'apercu' && (
             <>
             {isEditing ? (

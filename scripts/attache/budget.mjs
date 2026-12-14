@@ -4,7 +4,7 @@
  * Le cerveau tourne sur l'ABONNEMENT Claude (Max) : pas de facture, mais un
  * FORFAIT à plafonds (fenêtre glissante de 5 h + plafond hebdomadaire). Le
  * poste qui fait exploser ces plafonds, ce sont les SOUS-AGENTS lancés en
- * parallèle par les runs AUTONOMES (routines planifiées, étude du corpus,
+ * parallèle par les runs AUTONOMES (étude du corpus,
  * consolidation) et par les mails traités. « Mode économe » réduit
  * le COÛT D'UN run (Haiku, moins de tours) mais RIEN ne réduisait le VOLUME ni
  * la FRÉQUENCE : les runs de fond continuaient de partir même fenêtre déjà à
@@ -85,7 +85,7 @@ export function consumptionGovernor(cfg = {}, now = Date.now()) {
   return { level, cause, pct5h: p5, pct7d: p7, used5h, used7d, cap5h, capHebdo, raison }
 }
 
-/** Le gouverneur autorise-t-il un run AUTONOME (routine, étude, consolidation) ? */
+/** Le gouverneur autorise-t-il un run AUTONOME (étude, consolidation) ? */
 export function autonomousAllowed(cfg, now = Date.now()) {
   return consumptionGovernor(cfg, now).level !== 'stop'
 }
