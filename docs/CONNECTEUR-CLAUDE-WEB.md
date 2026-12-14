@@ -138,6 +138,18 @@ rattachements de noms et les avertissements ; `lire_dossier` affiche le
 résultat en vigueur. Comme toute écriture du connecteur : versionnée
 (Sauvegardes → versions du coffre `audience`) et auditée.
 
+**Dossiers d'instruction** : `instru_enregistrer_audience` fait la même
+saisie pour un dossier du module instruction (page « Archives » de
+l'instruction), avec les mêmes règles. Le résultat est porté par le dossier
+lui-même (champ `resultatAudience`, synchronisé avec le coffre
+`instructions-<user>`), les noms se rattachent aux mis en examen, les
+infractions par défaut sont les NATINF des chefs de mise en examen (sinon de
+la saisine in rem), et le dossier est archivé. Pas d'« ouverture
+d'information » ; l'orientation, peu évidente après une information, se fait
+préciser par le magistrat. Les résultats saisis dans l'app avant ce
+changement (JSON local au poste) sont recopiés dans leur dossier au premier
+chargement.
+
 ## Statistiques : les mêmes chiffres qu'à l'écran
 
 La page Statistiques de l'app raisonne par **année civile** (le sélecteur en

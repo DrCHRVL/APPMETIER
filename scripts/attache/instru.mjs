@@ -13,6 +13,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { attacheTj, tjDataDir, readVault, listDocsMeta, docServerKey } from './store.mjs'
 import { decryptJson } from './crypto.mjs'
+import { resumeResultat } from './audience.mjs'
 
 function stripHtml(s) {
   return String(s || '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')
@@ -201,6 +202,12 @@ export function instructionDossierMarkdown(keys, numero) {
   }
 
   if (d.notesActesJI) parts.push('\n## Actes à faire / à demander à la JI\n' + stripHtml(d.notesActesJI))
+
+  const resultat = d.resultatAudience ? resumeResultat(d.resultatAudience) : []
+  if (resultat.length) {
+    parts.push('\n## Résultat d\'audience (instru_enregistrer_audience pour le compléter)')
+    for (const l of resultat) parts.push(`- ${l}`)
+  }
 
   const numeroDocs = d.numeroInstruction || d.numeroParquet
   const metas = listDocsMeta(attacheTj(), docServerKey(numeroDocs))
