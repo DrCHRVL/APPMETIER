@@ -23,6 +23,7 @@ import { attacheTj, docServerKey, attacheContentieux, readState, writeState, fix
 import { audit } from './attache/journal.mjs'
 import { inNightWindow, feuRecoupements, RECOUP_JOUR } from './attache/ordonnancement.mjs'
 import { writeClaudeToken, clearClaudeToken, clearAuthFailure } from './attache/claudeAuth.mjs'
+import { demarrerConnexion, validerCode, annulerConnexion } from './attache/claudeLogin.mjs'
 import { runAgent, checkClaudeCli, testClaudeAuth, agentConfig, sanitizeModel, sanitizeEffort, sanitizePlan, sanitizeCap, sanitizeSignature } from './attache/agent.mjs'
 import { usageSummary } from './attache/usage.mjs'
 import { saveArchitecture, buildChronologie } from './attache/cotes.mjs'
@@ -1098,6 +1099,31 @@ const server = http.createServer(async (req, res) => {
       const keys = loadKeyring()
       if (keys) await audit(keys, 'claude_token_efface', { removed })
       return json(res, 200, { ok: true, removed, claude: await checkClaudeCli() })
+    }
+
+    if (route === 'POST /claude-login') {
+      // Reconnexion guidée depuis l'app : lance « claude setup-token » sur le
+      // serveur et rend l'URL claude.ai à ouvrir.
+      return json(res, 200, await demarrerConnexion())
+    }
+
+    if (route === 'POST /claude-login/code') {
+      // Le code rendu par claude.ai : le CLI l'échange contre un jeton, enregistré
+      // comme un jeton collé (chiffré par la clé-maître, jamais renvoyé).
+      const body = await readBody(req)
+      let out
+      try {
+        out = await validerCode(String(body.code || ''), String(body.par || 'admin'))
+      } catch (e) {
+        out = { ok: false, error: String(e?.message || e) }
+      }
+      const keys = loadKeyring()
+      if (keys) await audit(keys, 'claude_reconnexion', { par: String(body.par || 'admin'), ok: out.ok })
+      return json(res, out.ok ? 200 : 400, out.ok ? { ok: true, claude: await checkClaudeCli() } : out)
+    }
+
+    if (route === 'DELETE /claude-login') {
+      return json(res, 200, { ok: true, annule: annulerConnexion() })
     }
 
     if (route === 'POST /claude-test') {

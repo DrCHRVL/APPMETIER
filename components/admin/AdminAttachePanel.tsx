@@ -292,6 +292,9 @@ export function AdminAttachePanel() {
   const [claudeSaving, setClaudeSaving] = useState(false);
   const [claudeTest, setClaudeTest] = useState<any>(null);
   const [claudeTesting, setClaudeTesting] = useState(false);
+  /** Reconnexion guidée : URL claude.ai rendue par le serveur, code à recopier. */
+  const [claudeLogin, setClaudeLogin] = useState<{ url: string; code: string } | null>(null);
+  const [claudeLoginBusy, setClaudeLoginBusy] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   const [instructions, setInstructions] = useState('');
   const [instructionsSaving, setInstructionsSaving] = useState(false);
@@ -1036,6 +1039,47 @@ export function AdminAttachePanel() {
     }
   }, [refresh]);
 
+  // Reconnexion SANS terminal : le serveur lance « claude setup-token », l'app
+  // montre l'URL claude.ai, le magistrat autorise et recopie le code rendu.
+  const startClaudeLogin = useCallback(async () => {
+    setClaudeLoginBusy(true);
+    setClaudeTest(null);
+    try {
+      const res = await fetch('/api/attache/claude-login', { method: 'POST' });
+      const data = await res.json().catch(() => ({ ok: false } as { ok?: boolean; url?: string; error?: string }));
+      if (data.ok && data.url) setClaudeLogin({ url: data.url, code: '' });
+      else setNotice(`Reconnexion impossible : ${data.error || res.status}`);
+    } catch (e) {
+      setNotice(`Reconnexion impossible : ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setClaudeLoginBusy(false);
+    }
+  }, []);
+
+  const submitClaudeLoginCode = useCallback(async () => {
+    const code = claudeLogin?.code.trim();
+    if (!code) return;
+    setClaudeLoginBusy(true);
+    try {
+      const res = await fetch('/api/attache/claude-login', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
+      });
+      const data = await res.json().catch(() => ({ ok: false } as { ok?: boolean; error?: string }));
+      setClaudeLogin(null);
+      setNotice(data.ok ? 'Reconnecté — l\'attaché reprend la main sur l\'abonnement.' : `Échec : ${data.error || res.status}`);
+      await refresh();
+    } catch (e) {
+      setNotice(`Échec : ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setClaudeLoginBusy(false);
+    }
+  }, [claudeLogin, refresh]);
+
+  const cancelClaudeLogin = useCallback(() => {
+    setClaudeLogin(null);
+    fetch('/api/attache/claude-login', { method: 'DELETE' }).catch(() => {});
+  }, []);
+
   /** Un tour minuscule chez Claude (« ping ») : dit si l'abonnement répond vraiment. */
   const testClaude = useCallback(async () => {
     setClaudeTesting(true);
@@ -1298,6 +1342,14 @@ export function AdminAttachePanel() {
           <span className="hidden text-[11px] text-gray-400 sm:inline">l'abonnement qui fait tourner l'attaché</span>
           <div className="ml-auto flex items-center gap-2">
             <button
+              onClick={startClaudeLogin}
+              disabled={claudeLoginBusy || !!claudeLogin}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#2B5746]/40 px-2 py-1 text-[11px] font-semibold text-[#2B5746] hover:bg-emerald-50 disabled:opacity-50"
+              title="Se reconnecter à Claude depuis l'app : le serveur ouvre la connexion, vous autorisez sur claude.ai"
+            >
+              {claudeLoginBusy && !claudeLogin ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}Se reconnecter
+            </button>
+            <button
               onClick={() => setClaudeForm((f) => ({ ...f, open: !f.open }))}
               className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2 py-1 text-[11px] font-semibold text-gray-600 hover:bg-gray-50"
               title="Coller le jeton rendu par « claude setup-token » — il est chiffré au repos par la clé-maître"
@@ -1361,6 +1413,40 @@ export function AdminAttachePanel() {
                 {' '}(chiffré par la clé-maître).
               </span>
               <button onClick={clearClaudeTokenApp} disabled={claudeSaving} className="underline hover:text-gray-600 disabled:opacity-50">Effacer</button>
+            </div>
+          )}
+
+          {claudeLogin && (
+            <div className="space-y-2 rounded-lg border border-[#2B5746]/25 bg-emerald-50/30 p-3">
+              <div className="text-[11px] font-semibold text-gray-700">Reconnexion à Claude</div>
+              <p className="text-[11px] leading-relaxed text-gray-500">
+                1. <a href={claudeLogin.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#2B5746] underline">Ouvrir claude.ai</a>
+                {' '}et autoriser l'accès avec votre compte d'abonnement.<br />
+                2. Recopier ici le code affiché par claude.ai. Le jeton obtenu reste sur le serveur, chiffré par la clé-maître.
+              </p>
+              <input
+                value={claudeLogin.code}
+                onChange={(e) => setClaudeLogin({ ...claudeLogin, code: e.target.value })}
+                placeholder="Code de connexion"
+                autoComplete="off"
+                className="w-full rounded-lg border border-gray-200 px-2 py-1.5 text-xs"
+              />
+              <div className="flex gap-2">
+                <button
+                  onClick={submitClaudeLoginCode}
+                  disabled={claudeLoginBusy || !claudeLogin.code.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#2B5746] px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-40"
+                >
+                  {claudeLoginBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <KeyRound className="h-3 w-3" />}Valider
+                </button>
+                <button
+                  onClick={cancelClaudeLogin}
+                  disabled={claudeLoginBusy}
+                  className="rounded-lg border border-gray-200 px-3 py-1.5 text-[11px] font-semibold text-gray-600 hover:bg-gray-50 disabled:opacity-40"
+                >
+                  Annuler
+                </button>
+              </div>
             </div>
           )}
 
