@@ -149,12 +149,29 @@ export async function readFromFolder(token: string, enquete: string, useSubfolde
 
 // ── File d'attente : copies à rejouer quand le dossier redevient joignable ──
 
+// Verrou mémoire sérialisant les lectures-modifications-écritures de la liste
+// en attente. enqueueCopy et la réécriture finale de flushPendingCopies font
+// un read-modify-write non atomique sur `__pending_copies__`, et bridge.ts
+// déclenche flushPendingCopies depuis trois endroits qui peuvent se chevaucher :
+// sans ce verrou, un flush qui a lu l'ancienne liste écrase une copie tout
+// juste mise en file → le document ne rejoint jamais le dossier commun.
+let pendingChain: Promise<unknown> = Promise.resolve()
+function withPendingLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = pendingChain.then(fn, fn)
+  pendingChain = run.catch(() => {})
+  return run
+}
+
+const copyKey = (j: Pick<PendingCopy, 'token' | 'enquete' | 'rel'>) => `${j.token}\u0000${j.enquete}\u0000${j.rel}`
+
 export async function enqueueCopy(job: Omit<PendingCopy, 'queuedAt'>): Promise<void> {
-  const list = (await idb.get<PendingCopy[]>('handles', PENDING_KEY)) || []
-  if (!list.some((j) => j.token === job.token && j.enquete === job.enquete && j.rel === job.rel)) {
-    list.push({ ...job, queuedAt: new Date().toISOString() })
-    await idb.set('handles', PENDING_KEY, list)
-  }
+  await withPendingLock(async () => {
+    const list = (await idb.get<PendingCopy[]>('handles', PENDING_KEY)) || []
+    if (!list.some((j) => j.token === job.token && j.enquete === job.enquete && j.rel === job.rel)) {
+      list.push({ ...job, queuedAt: new Date().toISOString() })
+      await idb.set('handles', PENDING_KEY, list)
+    }
+  })
 }
 
 export async function pendingCopies(): Promise<PendingCopy[]> {
@@ -168,19 +185,29 @@ export async function pendingCopies(): Promise<PendingCopy[]> {
 export async function flushPendingCopies(download: (enquete: string, rel: string) => Promise<Uint8Array | null>): Promise<number> {
   const list = await pendingCopies()
   if (!list.length) return 0
-  const remaining: PendingCopy[] = []
+  // Les copies traitées (réussies ou abandonnées) sont retirées par leur clé,
+  // les échecs restent en file. Les octets sont téléchargés/écrits HORS verrou
+  // (opérations longues) ; seule la réécriture finale est verrouillée et
+  // re-lit la liste pour préserver ce qui a pu être mis en file entre-temps.
+  const handled = new Set<string>()
   let done = 0
   for (const job of list) {
     try {
-      if (!(await validateFolder(job.token))) { remaining.push(job); continue }
+      if (!(await validateFolder(job.token))) continue // dossier injoignable : on laisse en file
       const bytes = await download(job.enquete, job.rel)
-      if (!bytes) { done++; continue } // document supprimé entre-temps : on abandonne la copie
+      if (!bytes) { handled.add(copyKey(job)); done++; continue } // document supprimé entre-temps
       await writeToFolder(job.token, job.enquete, job.useSubfolder, job.category, job.originalName, bytes)
+      handled.add(copyKey(job))
       done++
     } catch {
-      remaining.push(job)
+      // échec transitoire : on laisse le job en file pour le prochain flush
     }
   }
-  await idb.set('handles', PENDING_KEY, remaining)
+  if (handled.size) {
+    await withPendingLock(async () => {
+      const current = (await idb.get<PendingCopy[]>('handles', PENDING_KEY)) || []
+      await idb.set('handles', PENDING_KEY, current.filter((j) => !handled.has(copyKey(j))))
+    })
+  }
   return done
 }

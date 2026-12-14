@@ -11,7 +11,7 @@
 // dossiers sont déjà présents dans les sources locales, les ré-injecter ferait
 // double emploi (et créerait des doublons de nœuds).
 
-import { create } from 'zustand';
+import { create } from '@/lib/zustand';
 import type { EnqueteWithContext } from '@/utils/mindmapGraph';
 
 interface CartographieContributionsState {

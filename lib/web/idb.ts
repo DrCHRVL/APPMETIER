@@ -59,8 +59,16 @@ function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) 
   return openDb().then((db) => new Promise<T>((resolve, reject) => {
     const t = db.transaction(store, mode)
     const r = fn(t.objectStore(store))
-    r.onsuccess = () => resolve(r.result as T)
+    // On résout sur `oncomplete` (commit effectif) et non sur `onsuccess` de la
+    // requête : en readwrite, un échec de commit (quota dépassé, disque) survient
+    // APRÈS le succès de la requête et annule l'écriture — résoudre trop tôt
+    // ferait croire à une persistance qui a en réalité été annulée (cf. importKv).
+    let result: T
+    r.onsuccess = () => { result = r.result as T }
     r.onerror = () => reject(r.error)
+    t.oncomplete = () => resolve(result)
+    t.onerror = () => reject(t.error || r.error)
+    t.onabort = () => reject(t.error || r.error)
   }))
 }
 
