@@ -3,7 +3,7 @@
 // MONITEUR D'ACTIVITÉ — côté navigateur.
 //
 // Le « gestionnaire des tâches » de SIRAL : chaque travail de fond notable
-// (veille de recoupements, lecture des pièces, synchronisation, copies de
+// (lecture des pièces, synchronisation, copies de
 // sauvegarde) se déclare ici — début, progression, fin. Le panneau
 // MoniteurActivite lit cet état ; personne d'autre. Zéro coût quand le panneau
 // est fermé : on ne fait que tenir à jour quelques objets en mémoire.
@@ -15,10 +15,10 @@
 
 export interface ActiviteNavigateur {
   id: string;
-  /** Libellé lisible : « Veille de recoupements — détection ». */
+  /** Libellé lisible : « Copie de sauvegarde des données ». */
   label: string;
   /** Famille pour le regroupement à l'écran. */
-  famille: 'veille' | 'pieces' | 'sync' | 'sauvegarde' | 'autre';
+  famille: 'pieces' | 'sync' | 'sauvegarde' | 'autre';
   demarreA: number;
   termineA?: number;
   dureeMs?: number;

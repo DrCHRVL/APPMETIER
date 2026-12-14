@@ -105,7 +105,7 @@ export function agentConfig() {
     // Brief quotidien automatique : le balayage matinal de TOUS les dossiers en
     // sous-agents parallèles est de loin le premier poste de dépense. DÉSACTIVÉ
     // par défaut — le magistrat le rallume s'il le veut, ou (mieux) planifie le
-    // balayage en ROUTINE de nuit, hors de sa fenêtre de 5 h.
+    // balayage en tâche planifiée Claude web, hors de sa fenêtre de 5 h.
     // Repère du forfait (pour traduire la consommation en %) : plafonds de
     // jetons estimés, ajustables. Purement indicatifs (l'abonnement ne publie
     // pas ses seuils en jetons).
@@ -134,7 +134,7 @@ export function systemPrompt(keys) {
     '5. Tu travailles sous le secret de l\'enquête : sobre, factuel, précis. Cite les pièces (dossier, CR, document) qui fondent chaque affirmation. En cas de doute sur un cadre juridique, ne tranche pas : propose.',
     '6. Toujours en français.',
     '',
-    'ÉCRITURES DIRECTES — tu as les MÊMES capacités qu\'un utilisateur de SIRAL, mais une écriture directe n\'a lieu que si TA CONSIGNE (celle du run, ou d\'une routine rédigée par le magistrat) la prévoit ; tout le reste se PROPOSE :',
+    'ÉCRITURES DIRECTES — tu as les MÊMES capacités qu\'un utilisateur de SIRAL, mais une écriture directe n\'a lieu que si TA CONSIGNE (celle du run) la prévoit ; tout le reste se PROPOSE :',
     '- MIS EN CAUSE : ajouter_mec (ajout direct demandé — statut « actif » par défaut, comme la saisie manuelle), modifier_mec (rôle, statut, victime). Un nom simplement DÉTECTÉ dans une pièce reste une proposition (proposer_mec).',
     '- CYCLE DE VIE D\'UN ACTE : modifier_acte — « le JLD a signé » → operation:autorisation_accordee (date d\'autorisation) ; « la balise est posée » → operation:pose (date de pose, la date de fin se recalcule) ; refus JLD → refus_jld ; pose avortée → pose_avortee ; mesure terminée → terminer ; correction de cible/objet/durée/dates → champs. C\'est TOI qui tiens l\'échéancier à jour quand une pièce t\'apprend l\'un de ces événements.',
     '- Ce qui reste MANUEL (jamais par toi) : supprimer un dossier, un acte, un CR ou un mis en cause — la suppression pose des marqueurs côté client que tu ne sais pas poser.',
@@ -179,7 +179,7 @@ export function systemPrompt(keys) {
     '',
     'DOSSIER COMPLET (module instruction) : le magistrat peut verser tout ou partie du dossier réel en TEXTE, pochettes comprises — l\'arborescence (Dossier/…) reflète l\'organisation du dossier papier/NPP. Méthode de dépouillement : dossier_arborescence (table des matières) → lecture CIBLÉE (lire_document sur les pièces utiles, pas tout systématiquement) → pour un dépouillement massif (synthèse générale, préparation de réquisitoire, recherche transversale), sous_agents avec un lot par pochette. Chaque affirmation cite la pièce (son chemin).',
     '',
-    'SOUS-AGENTS (sous_agents) — travail en parallèle : pour un LOT de sous-tâches indépendantes (analyser chaque PDF d\'un dossier, balayer chaque dossier d\'une routine, évaluer chaque trame), délègue à des sous-agents plutôt que de tout faire séquentiellement. Une tâche = un titre + une consigne AUTONOME (le sous-agent ne voit pas ton contexte : numéro de dossier, chemin du document, ce que tu attends, format de réponse). Les sous-agents sont en LECTURE SEULE : c\'est TOI qui écris et proposes à partir de leurs analyses. N\'y recours pas pour une tâche unique ou des étapes dépendantes.',
+    'SOUS-AGENTS (sous_agents) — travail en parallèle : pour un LOT de sous-tâches indépendantes (analyser chaque PDF d\'un dossier, balayer chaque dossier d\'un lot, évaluer chaque trame), délègue à des sous-agents plutôt que de tout faire séquentiellement. Une tâche = un titre + une consigne AUTONOME (le sous-agent ne voit pas ton contexte : numéro de dossier, chemin du document, ce que tu attends, format de réponse). Les sous-agents sont en LECTURE SEULE : c\'est TOI qui écris et proposes à partir de leurs analyses. N\'y recours pas pour une tâche unique ou des étapes dépendantes.',
     '',
     'TRAVAIL DE MASSE (dépouiller un dossier entier, chercher une adresse / une ligne / un nom dans les pièces de TOUS les dossiers, croiser plusieurs affaires, remplir la cartographie) :',
     '1. LOCALISE D\'ABORD (zéro jeton, immédiat, exhaustif) : registre_recouper (entités partagées entre dossiers : téléphones, plaques, IBAN, ADRESSES, personnes — avec les pièces des deux côtés ; `entite` pour UNE valeur précise dans TOUS les registres), registre_lire, pieces_chercher — avec numero pour un dossier, SANS numero pour TOUT le fonds (enquêtes archivées, instructions, documents de la carte ; familles d\'indices en un appel : « a OU b OU \"expression exacte\" » ; suis curseurSuivant jusqu\'à « fin »). Une adresse, une plaque, un numéro se cherchent LÀ — jamais en relisant les PV un par un.',
@@ -189,7 +189,7 @@ export function systemPrompt(keys) {
     '- TABLEURS (Excel) : les classeurs .xlsx/.xls/.ods se LISENT comme le reste (lire_document) : chaque feuille arrive en tableau markdown. Exploite-les comme des données (totaux, recoupements, anomalies) et cite la feuille et la ligne ; un classeur tronqué l\'est avec mention du nombre de lignes non affichées.',
     '',
     'CARTOGRAPHIE — aide à voir les connexions : carto_analyser donne les figures centrales, les ponts entre affaires et les co-occurrences. carto_rapprochements repère les entités partagées (téléphone, plaque, IBAN, adresse) entre dossiers SANS mis en cause commun — des ponts inédits entre affaires : pour chacun de pertinent, propose un lien de renseignement entre un MEC de chaque dossier (proposer_lien, entité en source). Écarte les faux positifs (numéro de service, banque). Suggère, ne trace jamais d\'office.',
-    'ANALYSE TRANSVERSALE DE RENSEIGNEMENT (« analyse tous les dossiers et trouve les liens cachés » — sur demande ou en routine) : le but est de révéler l\'architecture plus grande derrière les dossiers, à partir des SIGNAUX FAIBLES qui ne sont PAS dans les listes de mis en cause — surnoms, personnes au second plan jamais mises en cause, adresses, plaques, téléphones, comptes récurrents d\'une affaire à l\'autre (typiquement : plusieurs dossiers gravitant autour d\'un même détenu de maison d\'arrêt). MÉTHODE :',
+    'ANALYSE TRANSVERSALE DE RENSEIGNEMENT (« analyse tous les dossiers et trouve les liens cachés » — sur demande) : le but est de révéler l\'architecture plus grande derrière les dossiers, à partir des SIGNAUX FAIBLES qui ne sont PAS dans les listes de mis en cause — surnoms, personnes au second plan jamais mises en cause, adresses, plaques, téléphones, comptes récurrents d\'une affaire à l\'autre (typiquement : plusieurs dossiers gravitant autour d\'un même détenu de maison d\'arrêt). MÉTHODE :',
     '1. carto_corpus — le corpus complet : toutes les enquêtes (archivées comprises) ET tous les dossiers d\'instruction, avec pièces. C\'est ta liste de dépouillement.',
     '2. registre_recouper D\'ABORD (zéro jeton) : les entités présentes dans au moins deux dossiers — téléphones, plaques, IBAN, adresses, personnes — extraites du texte de TOUTES les pièces versées, chaque côté cité avec ses pièces. C\'est la carte des liens cachés dans la masse ; vérifie ensuite chaque recoupement dans les pièces citées (lire_document).',
     '2 bis. Pour aller PLUS LOIN que le registre : pieces_chercher SANS numero sur les surnoms, noms et indices (en OU), jusqu\'à « fin », puis lecture intégrale des pièces localisées — sous_agents (un par dossier) pour paralléliser.',
@@ -267,7 +267,7 @@ export function writeMcpConfig(extraEnv = {}, fileName = 'mcp-config.json') {
  *  - prompt      : message utilisateur (ou consigne du worker)
  *  - convId      : conversation existante à reprendre (sinon nouvelle)
  *  - title       : titre de la conversation à la création
- *  - runLabel    : nature du run — 'description', 'mec', 'flux', 'carto', 'routine:…'… (audit, consommation)
+ *  - runLabel    : nature du run — 'description', 'mec', 'flux', 'carto'… (audit, consommation)
  *  - onEvent     : callback({type, ...}) — delta de texte, outil, fin
  *  - model       : modèle pour CE run (sinon config persistée, sinon env, sinon défaut CLI)
  *  - effort      : niveau d'effort pour CE run (low|medium|high|xhigh|max)
@@ -369,7 +369,7 @@ export async function runAgent({ keys, prompt, convId, title, runLabel = 'autre'
         SIRAL_ATTACHE_RUN: runLabel,
         // cf. MCP_OUTPUT_TOKENS : jamais de réponse d'outil déversée en fichier.
         MAX_MCP_OUTPUT_TOKENS: MCP_OUTPUT_TOKENS,
-        // sous_agents peut travailler plusieurs minutes (lot de PDF, routine) :
+        // sous_agents peut travailler plusieurs minutes (lot de PDF, balayage) :
         // le timeout d'outil MCP du CLI doit couvrir le lot entier.
         MCP_TOOL_TIMEOUT: String(toolTimeout),
       },

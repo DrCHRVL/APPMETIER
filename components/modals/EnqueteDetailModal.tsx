@@ -36,9 +36,6 @@ import { RefreshStatus } from '../ui/RefreshIconButton';
 import { useDescriptionActualisation } from '@/hooks/useDescriptionActualisation';
 import { SuiviAlertModal } from './SuiviAlertModal';
 import { ToDoItem } from '@/types/interfaces';
-import { RecoupementHint } from '../recoupements/RecoupementHint';
-import type { Recoupement } from '@/types/recoupementTypes';
-import type { LienExistant, PropositionLien } from '@/utils/recoupements/liens';
 
 interface EnqueteDetailModalProps {
   enquete: Enquete;
@@ -73,24 +70,6 @@ interface EnqueteDetailModalProps {
   /** Attaché IA disponible (sidecar configuré) : conditionne l'icône
    *  « Actualiser » de la description (admin uniquement). */
   attacheAvailable?: boolean;
-  /** Veille de recoupements : signaux touchant CE dossier. Purement informatif —
-   *  le bandeau est replié, ne bloque rien et n'écrit rien. */
-  recoupements?: {
-    signaux: Recoupement[];
-    nouveaux: Recoupement[];
-    dossierCourant: string;
-    estNouveau: (signal: Recoupement) => boolean;
-    estRevenu?: (signal: Recoupement) => boolean;
-    onOuvrirDossier?: (signal: Recoupement, dossierKey: string) => void;
-    onEcarter: (signal: Recoupement) => void;
-    /** Liens de renseignement déjà tracés — ce qui existe n'est pas reproposé. */
-    liens?: LienExistant[];
-    /** Trace sur la cartographie le lien que le signal met en évidence. */
-    onCreerLien?: (proposition: PropositionLien) => void;
-    /** Inscrit la personne aux mis en cause (ou aux suspects) du dossier qui la cite. */
-    onAjouterMec?: (signal: Recoupement, dossierKey: string, nom: string) => void;
-    onVus: (signaux: Recoupement[]) => void;
-  };
 }
 
 const EnqueteDetailModalImpl = ({
@@ -115,7 +94,6 @@ const EnqueteDetailModalImpl = ({
   onTransferEnquete,
   isSharedEnquete = false,
   attacheAvailable = false,
-  recoupements,
 }: EnqueteDetailModalProps) => {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [mecRefreshStatus, setMecRefreshStatus] = useState<RefreshStatus>('idle');
@@ -423,25 +401,6 @@ const EnqueteDetailModalImpl = ({
               descriptionProgress={descriptionProgress}
             />
 
-            {/* Recoupements avec d'autres dossiers — bandeau replié, informatif.
-                Placé sous l'en-tête : visible sans jamais s'interposer entre le
-                magistrat et la saisie. */}
-            {recoupements && (
-              <RecoupementHint
-                signaux={recoupements.signaux}
-                nouveaux={recoupements.nouveaux}
-                dossierCourant={recoupements.dossierCourant}
-                estNouveau={recoupements.estNouveau}
-                estRevenu={recoupements.estRevenu}
-                onOuvrirDossier={recoupements.onOuvrirDossier}
-                onEcarter={recoupements.onEcarter}
-                liens={recoupements.liens}
-                onCreerLien={recoupements.onCreerLien}
-                onAjouterMec={recoupements.onAjouterMec}
-                onVus={recoupements.onVus}
-              />
-            )}
-
             {/* Où en est l'attaché sur ce dossier (pièce en file, analyse en
                 cours, CR rédigé ou rien de neuf), puis ses propositions en
                 attente (✓/✗) et la chronologie probatoire — admin uniquement,
@@ -700,7 +659,6 @@ export const EnqueteDetailModal = React.memo(EnqueteDetailModalImpl, (a, b) =>
   a.readOnly === b.readOnly &&
   a.isSharedEnquete === b.isSharedEnquete &&
   a.attacheAvailable === b.attacheAvailable &&
-  a.recoupements === b.recoupements &&
   a.allKnownMec === b.allKnownMec &&
   a.knownNameHints === b.knownNameHints &&
   a.onClose === b.onClose &&

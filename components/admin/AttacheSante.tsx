@@ -32,18 +32,9 @@ interface Sante {
   iaDisponible: boolean;
 }
 
-interface Perimetre {
-  contentieux?: string[];
-  dossiers?: number;
-  pieces?: number;
-  piecesLues?: number;
-  piecesNonLues?: number;
-}
-
 interface Rapport {
   sante: Sante;
   calcule: {
-    recoupements: { dernierAt: string | null; signaux?: number; perimetre?: Perimetre; enCours?: boolean };
     piecesEnCache: number;
   };
   redige: { disponible: boolean; detail: string | null };
@@ -56,14 +47,6 @@ const TON: Record<EtatAttache, { bord: string; fond: string; texte: string; Icon
   injoignable: { bord: 'border-red-300', fond: 'bg-red-50', texte: 'text-red-900', Icone: PowerOff },
   absent: { bord: 'border-gray-300', fond: 'bg-gray-50', texte: 'text-gray-700', Icone: PowerOff },
 };
-
-function dateCourte(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('fr-FR', {
-    weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
-  });
-}
 
 export function AttacheSante() {
   const [rapport, setRapport] = useState<Rapport | null>(null);
@@ -97,8 +80,6 @@ export function AttacheSante() {
   const { sante, calcule, redige } = rapport;
   const ton = TON[sante.etat];
   const { Icone } = ton;
-  const recoup = calcule.recoupements;
-  const perimetre = recoup.perimetre;
 
   return (
     <div className={`rounded-xl border ${ton.bord} ${ton.fond} p-3 space-y-2.5`}>
@@ -133,34 +114,12 @@ export function AttacheSante() {
           </p>
           <ul className="mt-1.5 space-y-1 text-[11px] text-gray-700">
             <li>
-              <span className="font-medium">Recoupements</span>{' '}
-              {recoup.enCours
-                ? <span className="text-gray-500">— chantier en cours…</span>
-                : recoup.dernierAt
-                  ? (
-                    <span className="text-gray-500">
-                      — {dateCourte(recoup.dernierAt)}
-                      {typeof recoup.signaux === 'number' ? ` · ${recoup.signaux} signal(aux)` : ''}
-                      {perimetre?.dossiers ? ` · ${perimetre.dossiers} dossiers` : ''}
-                      {perimetre?.pieces
-                        ? ` · ${perimetre.piecesLues ?? 0}/${perimetre.pieces} pièces lues`
-                        : ''}
-                    </span>
-                  )
-                  : <span className="text-amber-700">— aucun chantier n&apos;a encore tourné</span>}
-            </li>
-            <li>
               <span className="font-medium">Texte des pièces</span>{' '}
               <span className="text-gray-500">
                 — {calcule.piecesEnCache} pièce(s) déjà lues, océrisation comprise
               </span>
             </li>
           </ul>
-          {perimetre?.piecesNonLues ? (
-            <p className="mt-1 text-[10.5px] leading-snug text-amber-700">
-              {perimetre.piecesNonLues} pièce(s) restent à analyser — reprises au prochain chantier.
-            </p>
-          ) : null}
         </div>
 
         {/* Ce qu'il RÉDIGE — dépend d'une authentification qui expire. */}

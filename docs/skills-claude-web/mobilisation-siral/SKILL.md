@@ -265,9 +265,9 @@ avec un **état de reprise**.
    cours, afficher l'état de reprise, inviter à rouvrir une conversation.
 5. **Le vraiment massif ou récurrent se délègue** : pour un balayage
    exhaustif ou régulier (cartographie du corpus entier, revue
-   hebdomadaire), propose d'enregistrer une **routine de nuit de
-   l'attaché** (`routine_enregistrer` : prompt autonome et précis, heure de
-   nuit type 22:30) — elle tournera côté serveur, sans limite de fenêtre de
+   hebdomadaire), propose une **tâche planifiée Claude web** (routine
+   claude.ai avec le connecteur SIRAL : prompt autonome et précis, heure de
+   nuit type 22:30) — elle tournera sans limite de fenêtre de
    conversation. Le connecteur garde le pilotage et les sondages ciblés.
 6. **Lire un dossier entier : le fichier global d'abord.** Dépouiller un
    dossier, préparer un règlement, en tirer une synthèse : `dossier_global`
@@ -278,8 +278,6 @@ avec un **état de reprise**.
    `registre_recouper` (entités partagées entre dossiers : téléphones,
    plaques, IBAN, **adresses**, personnes, avec les pièces des deux côtés ;
    `entite` pour chercher UNE valeur dans tous les registres),
-   `recoupements_lire` (les signaux de la **veille hebdomadaire**, pièces et
-   OCR compris — `inedits:true` pour les ponts que rien ne montrait),
    `carto_analyser` (importance, intermédiaires, communautés **calculés**) et
    `carto_chemin` (ce qui relie X à Y, chaque saut sourcé),
    `registre_lire`, et surtout `pieces_chercher` **sans numéro** — le texte

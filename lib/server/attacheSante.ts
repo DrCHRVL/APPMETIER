@@ -22,7 +22,7 @@
  * une partie seulement des contentieux). Ce module les nomme, en une phrase.
  *
  * Il distingue par ailleurs deux capacités qu'on confond volontiers :
- *  - CE QU'IL CALCULE : recoupements, texte des pièces. Calcul local pur,
+ *  - CE QU'IL CALCULE : texte des pièces, entités du registre. Calcul local pur,
  *    aucune intelligence artificielle, aucun jeton, rien qui sorte de la
  *    machine. Ne dépend que des clés.
  *  - CE QU'IL RÉDIGE : les travaux confiés à Claude. Ceux-là dépendent en plus
