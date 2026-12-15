@@ -34,9 +34,10 @@ const COFFRE = 'audience'
 export const ISSUES_AUDIENCE = ['jugement', 'audience_a_venir', 'classement', 'ouverture_information']
 export const DECISIONS_AUDIENCE = ['condamnation', 'relaxe', 'renvoi']
 
-// Les cinq types d'audience de l'app (select « Type d'audience »).
-const ORIENTATIONS = { crpc: 'CRPC-Def', 'crpc-def': 'CRPC-Def', ci: 'CI', copj: 'COPJ', cdd: 'CDD', oi: 'OI' }
-const LIBELLE_ORIENTATION = { 'CRPC-Def': 'CRPC', CI: 'CI', COPJ: 'COPJ', CDD: 'CDD', OI: 'OI' }
+// Les types d'audience de l'app (select « Type d'audience »). ORTC : jugement
+// du tribunal correctionnel sur ordonnance de renvoi, après information.
+const ORIENTATIONS = { crpc: 'CRPC-Def', 'crpc-def': 'CRPC-Def', ci: 'CI', copj: 'COPJ', cdd: 'CDD', oi: 'OI', ortc: 'ORTC' }
+const LIBELLE_ORIENTATION = { 'CRPC-Def': 'CRPC', CI: 'CI', COPJ: 'COPJ', CDD: 'CDD', OI: 'OI', ORTC: 'TC sur renvoi (ORTC)' }
 // Voies qui supposent un défèrement : CRPC sur défèrement (seule CRPC de
 // l'app), comparution immédiate (art. 395) et à délai différé (art. 397-1-1).
 const DEFERE_PAR_DEFAUT = new Set(['CRPC-Def', 'CI', 'CDD'])
@@ -81,7 +82,7 @@ function orientationDe(v, nom) {
   if (v === undefined || v === null || v === '') return undefined
   const o = ORIENTATIONS[String(v).trim().toLowerCase().replace(/[\s_]+/g, '-')]
   if (!o) {
-    throw new Error(`Orientation « ${v} » inconnue (${nom}) : l'app ne connaît que CRPC, CI, COPJ, CDD et OI — pour une autre voie (CPPV, ordonnance pénale…), demander au magistrat la case à retenir`)
+    throw new Error(`Orientation « ${v} » inconnue (${nom}) : l'app ne connaît que CRPC, CI, COPJ, CDD, OI et ORTC (renvoi après information) — pour une autre voie (CPPV, ordonnance pénale…), demander au magistrat la case à retenir`)
   }
   return o
 }
@@ -247,6 +248,7 @@ function appliquerPersonne(base, dictee, ctx) {
     x.dateAudiencePending = x.dateAudiencePending || ctx.dateRenvoi
     if (!x.dateAudiencePending) throw new Error(`${nom} : date de renvoi requise (dateRenvoi)`)
   } else {
+    if (!x.typeAudience && ctx.orientationParDefaut) x.typeAudience = ctx.orientationParDefaut
     if (!x.typeAudience) {
       throw new Error(`${nom} : orientation requise (CRPC, CI, COPJ, CDD ou OI) — la fenêtre de l'app l'exige pour toute personne jugée`)
     }
@@ -334,7 +336,7 @@ function codesInfraction(a, existant, e) {
  * `e` porte ce que le résultat lit du dossier : id, mis en cause (rattachement
  * des noms), NATINF par défaut. Partagé par les enquêtes et l'instruction.
  */
-function composerResultat(a, e, existant, ctxId) {
+function composerResultat(a, e, existant, ctxId, options = {}) {
   const personnesDictees = Array.isArray(a.personnes) ? a.personnes : []
   const issue = a.issue || (personnesDictees.length ? 'jugement' : (a.motifClassement !== undefined ? 'classement' : undefined))
   if (!ISSUES_AUDIENCE.includes(issue)) {
@@ -393,6 +395,8 @@ function composerResultat(a, e, existant, ctxId) {
     const ctx = {
       issue,
       avertissements,
+      // Dossier d'instruction : la voie qui va de soi est le jugement sur renvoi.
+      orientationParDefaut: options.orientationParDefaut,
       // Audience à venir : sa date vaut date de renvoi de chacun, sauf date propre.
       dateRenvoi: issue === 'audience_a_venir' ? isoDate(a.dateAudience, 'dateAudience') : undefined,
       // Défèrement commun : celui dicté, sinon celui saisi à l'archivage (« audience à venir »).
@@ -616,7 +620,17 @@ export async function enregistrerAudienceInstruction(keys, a = {}) {
       infractionNatinfCodes: [...new Set((natinfs.filter(Boolean).length ? natinfs : saisine).filter(Boolean).map(String))],
     }
     const ctxId = d.contentieuxId || 'instructions'
-    sortie = composerResultat(a, vue, d.resultatAudience || null, ctxId)
+    const joursAvant = d.resultatAudience?.joursAudience
+    sortie = composerResultat(a, vue, d.resultatAudience || null, ctxId, { orientationParDefaut: 'ORTC' })
+    // Durée de l'audience sur renvoi : dite, sinon celle déjà saisie ; 1 jour
+    // (le cas courant) n'est pas stocké.
+    const jours = a.joursAudience !== undefined && a.joursAudience !== null && a.joursAudience !== ''
+      ? Number(a.joursAudience) : joursAvant
+    if (jours !== undefined && (!Number.isInteger(jours) || jours < 1)) {
+      throw new Error(`joursAudience : nombre entier de jours d'audience attendu, 1 au moins (reçu « ${a.joursAudience} »)`)
+    }
+    if (jours > 1 && !sortie.resultat.isClassement) sortie.resultat.joursAudience = jours
+    else delete sortie.resultat.joursAudience
     d.resultatAudience = sortie.resultat
     const dejaArchive = d.archived === true
     if (!dejaArchive) {
@@ -629,6 +643,7 @@ export async function enregistrerAudienceInstruction(keys, a = {}) {
     ok: true,
     dossier: r.dossier,
     resultat: resumeResultat(sortie.resultat),
+    ...(sortie.resultat.joursAudience ? { joursAudience: sortie.resultat.joursAudience } : {}),
     archivage: r.archivage,
     ...(sortie.precisions.length ? { precisions: sortie.precisions } : {}),
     ...(sortie.avertissements.length ? { avertissements: sortie.avertissements } : {}),

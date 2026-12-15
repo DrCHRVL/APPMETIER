@@ -78,7 +78,7 @@ export const StatsPage = ({ enquetes, contentieuxId, instructions }: StatsPagePr
         <div className="print-container">
           <div className="pdf-section">
             <h3>Statistiques générales</h3>
-            <GeneralStats enquetes={enquetes} selectedYear={selectedYear} contentieuxId={contentieuxId} />
+            <GeneralStats enquetes={enquetes} selectedYear={selectedYear} contentieuxId={contentieuxId} instructions={instructions} />
           </div>
 
           <div className="pdf-section">
@@ -88,7 +88,7 @@ export const StatsPage = ({ enquetes, contentieuxId, instructions }: StatsPagePr
 
           <div className="pdf-section">
             <h3>Résultats d'audience</h3>
-            <AudienceStats enquetes={enquetes} selectedYear={selectedYear} contentieuxId={contentieuxId} />
+            <AudienceStats enquetes={enquetes} selectedYear={selectedYear} contentieuxId={contentieuxId} instructions={instructions} />
           </div>
 
           {Array.isArray(instructions) && (

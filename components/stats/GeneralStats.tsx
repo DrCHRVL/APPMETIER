@@ -12,6 +12,8 @@ import { useTags } from '@/hooks/useTags';
 import { computeActeStats } from '@/hooks/useActeStats';
 import { TooltipProvider, TooltipRoot, TooltipTrigger, TooltipContent } from '../ui/tooltip';
 import { getYearlyStats } from '@/utils/audienceStats';
+import { avecResultatsInstruction } from '@/lib/stats/renvoiCore.mjs';
+import type { DossierInstruction } from '@/types/instructionTypes';
 // Procédures terminées, durées, défèrements, comparatif N-1, répartition par
 // service et suivi JIRS/PG : les règles vivent dans le module PARTAGÉ
 // lib/stats/ecranCore.mjs — même source que le connecteur Claude web
@@ -51,9 +53,12 @@ interface GeneralStatsProps {
   contentieuxId?: string;
   enquetesByContentieux?: Map<ContentieuxId, Enquete[]>;
   contentieuxDefs?: ContentieuxDefinition[];
+  /** Dossiers d'instruction du périmètre : leurs jugements sur renvoi entrent
+   *  dans les lignes condamnations / prison / amendes du comparatif N-1. */
+  instructions?: DossierInstruction[];
 }
 
-export const GeneralStats = ({ enquetes, selectedYear, contentieuxId, enquetesByContentieux, contentieuxDefs }: GeneralStatsProps) => {
+export const GeneralStats = ({ enquetes, selectedYear, contentieuxId, enquetesByContentieux, contentieuxDefs, instructions }: GeneralStatsProps) => {
   const { audienceState } = useAudience();
   const { getServicesFromTags } = useTags();
   const currentDate = new Date();
@@ -129,8 +134,10 @@ export const GeneralStats = ({ enquetes, selectedYear, contentieuxId, enquetesBy
   // Comparatif N-1 (règles dans ecranCore)
   const prevYear = selectedYear - 1;
   const comparison = useMemo(
-    () => comparatifAnneePrecedente(scopedResultats, enquetes, selectedYear),
-    [scopedResultats, enquetes, selectedYear],
+    () => comparatifAnneePrecedente(scopedResultats, enquetes, selectedYear, new Date(), {
+      resultatsAudience: avecResultatsInstruction(scopedResultats, instructions || []),
+    }),
+    [scopedResultats, enquetes, selectedYear, instructions],
   );
 
   // Répartition par service (règles dans ecranCore) : population « globale » =

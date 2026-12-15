@@ -34,7 +34,8 @@ import { loadContentieux } from './dossier.mjs'
 import { attacheContentieux } from './store.mjs'
 import { natinfEntry } from './natinf.mjs'
 import { labelCategorie } from './nataff.mjs'
-import { allInstructionDossiers } from './instru.mjs'
+import { dossiersInstructionFusionnes } from './instru.mjs'
+import { avecResultatsInstruction, jugementsSurRenvoi, audiencesLongues } from '../../lib/stats/renvoiCore.mjs'
 import { calculateAudienceStats } from '../../lib/stats/audienceCore.mjs'
 import { computeActeStatsCore } from '../../lib/stats/actesCore.mjs'
 // Les cartes de la page Statistiques (delta saisies/confiscations, peines par
@@ -209,7 +210,7 @@ function deferementsDuResultat(r, du, au) {
 function resultatsDePeriode(resultats, enquetes, du, au) {
   return resultats.filter((r) => {
     if (!r.dateAudience || !inPeriod(r.dateAudience, du, au)) return false
-    if (r.isDirectResult || r.isClassement || r.isOI) return true
+    if (r.isDirectResult || r.isClassement || r.isOI || r.isInstructionResult) return true
     const e = enquetes.find((x) => x.id === r.enqueteId)
     return Boolean(e && e.statut === 'archive')
   })
@@ -320,6 +321,11 @@ export function bilanStatistiques(keys, { du: duBrut, au: auBrut } = {}) {
   const { enquetes, resultats, customTags, sources } = donneesContentieux(keys)
   const mois = moisDePeriode(du, au)
   const zeroParMois = () => Object.fromEntries(mois.map((m) => [m, 0]))
+  // Dossiers d'instruction du contentieux (fusionnés comme dans l'app) : leurs
+  // jugements sur renvoi entrent dans les agrégats d'AUDIENCE seulement.
+  let dossiersInstruction = []
+  try { dossiersInstruction = dossiersInstructionFusionnes(keys, attacheContentieux()) } catch { /* module instruction absent */ }
+  const populationAudience = avecResultatsInstruction(resultats, dossiersInstruction)
 
   // ── Procédures terminées (enquêtes archivées jugées dans la période + directes)
   const terminees = []
@@ -403,17 +409,17 @@ export function bilanStatistiques(keys, { du: duBrut, au: auBrut } = {}) {
   const anciennetes = enCours.map((e) => joursEntre(e.dateDebut, new Date().toISOString())).filter((j) => j != null)
 
   // ── Audience (peines, orientations, avoirs) sur la période
-  const coreAudience = coreDePeriode(resultats, enquetes, du, au)
-  const audience = statsAudience(resultats, enquetes, du, au, coreAudience)
+  const coreAudience = coreDePeriode(populationAudience, enquetes, du, au)
+  const audience = statsAudience(populationAudience, enquetes, du, au, coreAudience)
 
   // Cartes détaillées de la page Statistiques, appliquées à la PÉRIODE : le
   // sélecteur remplace l'année civile de l'écran, les règles sont les mêmes.
   const dansPeriode = (r) => inPeriod(r?.dateAudience, du, au)
   const infractionsDe = (e) => infractionsDeEnquete(e, customTags)
   const libelleDe = libelleNatinf
-  const detailClassements = orientationDetail(resultats, enquetes, dansPeriode, 'isClassement', infractionsDe, { statsFenetre: coreAudience, avecParMois: false })
-  const detailOi = orientationDetail(resultats, enquetes, dansPeriode, 'isOI', infractionsDe, { statsFenetre: coreAudience, avecParMois: false })
-  const gererParInfraction = interdictionsGererParInfraction(resultats, dansPeriode, libelleDe)
+  const detailClassements = orientationDetail(populationAudience, enquetes, dansPeriode, 'isClassement', infractionsDe, { statsFenetre: coreAudience, avecParMois: false })
+  const detailOi = orientationDetail(populationAudience, enquetes, dansPeriode, 'isOI', infractionsDe, { statsFenetre: coreAudience, avecParMois: false })
+  const gererParInfraction = interdictionsGererParInfraction(populationAudience, dansPeriode, libelleDe)
   // Enquêtes (objets) jugées dans la période, hors classements et OI : population
   // de l'onglet « Types d'infractions ».
   const enquetesTermineesPeriode = enquetes.filter((e) => {
@@ -421,7 +427,8 @@ export function bilanStatistiques(keys, { du: duBrut, au: auBrut } = {}) {
     const r = resultatDe(resultats, e.id)
     return Boolean(r?.dateAudience && inPeriod(r.dateAudience, du, au) && !r.isClassement && !r.isOI)
   })
-  const paraitreDetail = interdictionsParaitreDetail(resultats, enquetes, dansPeriode, libelleDe)
+  const paraitreDetail = interdictionsParaitreDetail(populationAudience, enquetes, dansPeriode, libelleDe)
+  const renvois = jugementsSurRenvoi(dossiersInstruction, enquetes, resultats, dansPeriode)
 
   // Déclinaison mensuelle (condamnations, prison ferme, amendes, orientations)
   // — le pendant du « monthlyData » du rapport PDF, borné à la période.
@@ -430,7 +437,7 @@ export function bilanStatistiques(keys, { du: duBrut, au: auBrut } = {}) {
     const dernierJour = new Date(Date.UTC(y, mm, 0)).toISOString().slice(0, 10)
     const debut = `${m}-01` < du ? du : `${m}-01`
     const fin = dernierJour > au ? au : dernierJour
-    const s = statsAudience(resultats, enquetes, debut, fin)
+    const s = statsAudience(populationAudience, enquetes, debut, fin)
     return [m, {
       condamnations: s.nombreCondamnations,
       prisonFermeMois: s.peines.totalPrisonFermeMois,
@@ -501,7 +508,7 @@ export function bilanStatistiques(keys, { du: duBrut, au: auBrut } = {}) {
   // (lib/stats/instructionCore.mjs).
   let instruction = null
   try {
-    const dossiers = allInstructionDossiers(keys)
+    const dossiers = dossiersInstruction
     if (dossiers.length) {
       const st = computeInstructionStats(dossiers)
       instruction = {
@@ -528,7 +535,7 @@ export function bilanStatistiques(keys, { du: duBrut, au: auBrut } = {}) {
 
   // ── Comparatif : même période un an plus tôt
   const duPrec = unAnAvant(du); const auPrec = unAnAvant(au)
-  const audiencePrec = statsAudience(resultats, enquetes, duPrec, auPrec)
+  const audiencePrec = statsAudience(populationAudience, enquetes, duPrec, auPrec)
   const termineesPrec = enquetes.filter((e) => {
     if (e.statut !== 'archive') return false
     const r = resultatDe(resultats, e.id)
@@ -587,7 +594,14 @@ export function bilanStatistiques(keys, { du: duBrut, au: auBrut } = {}) {
       },
       note: 'Cartes « Classements sans suite » et « Ouvertures d\'information » de la page Statistiques : âge moyen = de l\'ouverture de l\'enquête à la décision ; la part se calcule sur le total des orientations.',
     },
-    peinesParTypeAudience: peinesParTypeAudience(resultats, dansPeriode),
+    peinesParTypeAudience: peinesParTypeAudience(populationAudience, dansPeriode),
+    jugementsSurRenvoi: {
+      nombre: renvois.length,
+      condamnes: renvois.reduce((n, r) => n + r.condamnes, 0),
+      audiencesSurPlusieursJours: audiencesLongues(renvois),
+      dossiers: renvois,
+      note: 'Dossiers d\'instruction jugés sur ordonnance de renvoi dans la période : déjà COMPRIS dans les condamnations, peines, amendes, interdictions et confiscations ; jamais dans les orientations ni les procédures terminées. enqueteOrigine : `explicite` = lien saisi ; `numero` / `mis_en_cause` = détection à faire confirmer.',
+    },
     interdictions: {
       gerer: { ...gererParInfraction, clesDisponibles: undefined },
       paraitre: paraitreDetail,

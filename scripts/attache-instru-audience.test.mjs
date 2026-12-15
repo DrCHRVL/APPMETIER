@@ -127,8 +127,17 @@ r = await call('instru_enregistrer_audience', { numero: 'JIRS AC 26/01', issue: 
 attendu('ouverture_information : refusée', r.err)
 r = await call('instru_enregistrer_audience', { numero: 'JIRS AC 26/01', issue: 'classement', motifClassement: 'x' })
 attendu('passage à un classement sans remplacer : refusé', r.err && /remplacer:true/.test(r.text))
-r = await call('instru_enregistrer_audience', { numero: 'JIRS AC 26/02', dateAudience: '2026-11-11', personnes: [{ nom: 'DUPONT Jean', prisonFermeMois: 6 }] })
-attendu('orientation manquante : refus', r.err && /orientation requise/.test(r.text), r.text.slice(0, 200))
+// Après une information, la voie qui va de soi est le jugement sur renvoi :
+// sans orientation dite, ORTC, sans défèrement ; durée du procès conservée.
+r = await call('instru_enregistrer_audience', { numero: 'JIRS AC 26/02', dateAudience: '2026-11-11', joursAudience: 3, personnes: [{ nom: 'DUPONT Jean', prisonFermeMois: 6 }] })
+let autre = dossierDe('instructions-audran', 43).resultatAudience
+attendu('orientation non dite : ORTC, non déféré, 3 jours d\'audience', !r.err && autre?.condamnations?.[0]?.typeAudience === 'ORTC'
+  && autre.condamnations[0].defere === false && autre.joursAudience === 3, r.text.slice(0, 300))
+r = await call('instru_enregistrer_audience', { numero: 'JIRS AC 26/02', personnes: [{ nom: 'MARTIN Paul', decision: 'relaxe' }] })
+autre = dossierDe('instructions-audran', 43).resultatAudience
+attendu('complément : durée d\'audience gardée', !r.err && autre.joursAudience === 3 && autre.condamnations.length === 2, r.text.slice(0, 300))
+r = await call('instru_enregistrer_audience', { numero: 'JIRS AC 26/02', joursAudience: 0, personnes: [{ nom: 'MARTIN Paul', decision: 'relaxe' }] })
+attendu('durée d\'audience invalide : refus', r.err && /joursAudience/.test(r.text), r.text.slice(0, 200))
 r = await call('instru_enregistrer_audience', { numero: 'NOPE', personnes: [{ nom: 'X', orientation: 'CI', prisonFermeMois: 1 }] })
 attendu('dossier inconnu : erreur', r.err)
 

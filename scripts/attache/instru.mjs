@@ -139,6 +139,15 @@ export function allInstructionDossiers(keys) {
 }
 
 /**
+ * Dossiers d'instruction tels que la page Statistiques les voit : fusion des
+ * coffres du groupe (loadAllDossiers), puis filtre `contentieux` comme
+ * app/page.tsx. Sans `contentieux`, tous les dossiers fusionnés.
+ */
+export function dossiersInstructionFusionnes(keys, contentieux) {
+  return loadAllDossiers(keys).filter((d) => contentieux === undefined || (d.contentieuxId || '') === contentieux)
+}
+
+/**
  * Liste compacte des dossiers d'instruction : identifiants, cabinet, MEX
  * (détenus comptés), DML en attente et prochains débats JLD — ce qu'il faut
  * pour s'orienter et anticiper les échéances.

@@ -644,7 +644,7 @@ RÉSERVÉ à une instruction EXPLICITE du magistrat ; dictée ambiguë (qui est 
     description: `RÉSULTATS D'AUDIENCE d'un dossier d'INSTRUCTION (module instruction) — la même saisie que la page « Archives » du module instruction, suivie de l'ARCHIVAGE du dossier (c'est dans les archives instruction que le résultat se lit et se complète). Le résultat est porté par le dossier d'instruction lui-même.
 Mêmes champs et mêmes règles qu'enregistrer_audience (une ligne par PERSONNE, peines en MOIS ENTIERS, renvois, résultat PARTIEL, complément d'un résultat existant, remplacer:true pour tout réécrire), avec deux différences :
 - les noms sont rattachés aux MIS EN EXAMEN du dossier ; infractions par défaut : les NATINF des chefs de mise en examen, sinon de la saisine in rem ;
-- orientation : l'app n'offre que CRPC, CI, COPJ, CDD, OI — après une information, la case n'est pas évidente : si le magistrat ne l'a pas dite, la lui DEMANDER, ne pas la choisir ; issue "ouverture_information" sans objet.
+- orientation : défaut ORTC (jugement du tribunal correctionnel sur ordonnance de renvoi) — compté dans les condamnations et les peines des statistiques, jamais dans les orientations ni les procédures terminées (l'enquête d'origine y figure déjà en ouverture d'information). Autre voie (CRPC sur renvoi art. 180-1, CI…) : seulement si le magistrat la dit ; issue "ouverture_information" sans objet.
 numero = n° d'instruction ou de parquet (instru_lister). RÉSERVÉ à une instruction EXPLICITE du magistrat ; dictée ambiguë → demander AVANT d'écrire. Récapituler ensuite la réponse : résultat, rattachements, avertissements.`,
     inputSchema: {
       type: 'object',
@@ -661,7 +661,7 @@ numero = n° d'instruction ou de parquet (instru_lister). RÉSERVÉ à une instr
             properties: {
               nom: { type: 'string', description: 'Nom tel que dicté — rattaché au mis en examen du dossier' },
               decision: { type: 'string', enum: DECISIONS_AUDIENCE },
-              orientation: { type: 'string', enum: ['CRPC', 'CI', 'COPJ', 'CDD', 'OI'] },
+              orientation: { type: 'string', enum: ['ORTC', 'CRPC', 'CI', 'COPJ', 'CDD', 'OI'], description: 'Défaut ORTC (jugement sur renvoi)' },
               defere: { type: 'boolean' },
               dateDefere: { type: 'string', description: 'AAAA-MM-JJ' },
               dateRenvoi: { type: 'string', description: 'AAAA-MM-JJ — renvoi : date de la prochaine audience' },
@@ -679,6 +679,7 @@ numero = n° d'instruction ou de parquet (instru_lister). RÉSERVÉ à une instr
           },
         },
         natinfCodes: { type: 'array', items: { type: 'string' }, description: 'Infractions jugées (natinf_chercher) — défaut : celles du résultat existant, sinon des chefs de mise en examen' },
+        joursAudience: { type: 'integer', description: 'Durée de l\'audience en jours (défaut 1 ; à donner quand le procès a duré 2, 3 jours… — compté dans les statistiques)' },
         motifClassement: { type: 'string' },
         remplacer: { type: 'boolean', description: 'Réécrire le résultat au lieu de le compléter' },
       },

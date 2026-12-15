@@ -28,7 +28,7 @@ export const getYearlyStats = (
     }
 
     // Si c'est un résultat direct, un classement ou une OI, on l'accepte directement
-    if (resultat.isDirectResult || resultat.isClassement || resultat.isOI) {
+    if (resultat.isDirectResult || resultat.isClassement || resultat.isOI || resultat.isInstructionResult) {
       const audienceDate = new Date(resultat.dateAudience);
       return audienceDate.getFullYear() === year;
     }
@@ -60,7 +60,7 @@ export const getMonthlyStats = (
     }
 
     // Pour les résultats directs, classements ou OI
-    if (resultat.isDirectResult || resultat.isClassement || resultat.isOI) {
+    if (resultat.isDirectResult || resultat.isClassement || resultat.isOI || resultat.isInstructionResult) {
       const audienceDate = new Date(resultat.dateAudience);
       return audienceDate.getFullYear() === year && audienceDate.getMonth() === month;
     }
