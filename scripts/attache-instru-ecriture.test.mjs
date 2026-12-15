@@ -132,12 +132,12 @@ attendu('suppression d\'un inconnu refusée', r.err)
 
 // ── Mis en examen
 r = await call('instru_mis_en_examen', {
-  numero: 'JIRS AC 26/01', operation: 'ajouter', nom: 'MARTIN Paul', dateMiseEnExamen: '2026-01-31', depuisSuspect: 'MARTIN Paul',
+  numero: 'JIRS AC 26/01', operation: 'ajouter', nom: 'Paul Martin', dateMiseEnExamen: '2026-01-31',
   infractionsAjouter: [{ natinfCode: '7995' }, { qualification: 'Association de malfaiteurs' }],
   mesure: { type: 'detenu', regime: 'correctionnel', dureeMois: 4 },
 })
 const martin = r.json.misEnExamen
-attendu('MEX ajouté depuis suspect', !r.err && r.json.suspectRetire === 'MARTIN Paul', r.text.slice(0, 300))
+attendu('suspect homonyme promu sans depuisSuspect', !r.err && r.json.suspectRetire === 'MARTIN Paul' && !!r.json.promotionAutomatique, r.text.slice(0, 300))
 attendu('chefs : NATINF → qualification', martin?.infractions?.[0]?.qualification === 'IMPORTATION NON AUTORISEE DE STUPEFIANTS' && martin.infractions.length === 2)
 attendu('placement DP : fin 31/05 (de date à date)', martin?.mesureSurete?.periodes?.[0]?.dateFin === '2026-05-31', JSON.stringify(martin?.mesureSurete))
 r = await call('instru_mis_en_examen', { numero: 'JIRS AC 26/01', operation: 'modifier', cible: 'martin', mesure: { type: 'detenu', dureeMois: 4, prolongation: true }, dmlAjouter: { dateDepot: '2026-06-05' } })
@@ -148,6 +148,8 @@ r = await call('instru_mis_en_examen', { numero: 'JIRS AC 26/01', operation: 'mo
 attendu('CJ + chef ajoutés sur MEX existant', !r.err && r.json.misEnExamen.mesureSurete.type === 'cj' && r.json.misEnExamen.infractions.length === 1)
 r = await call('instru_mis_en_examen', { numero: 'JIRS AC 26/01', operation: 'ajouter', nom: 'dupont jean' })
 attendu('MEX en doublon refusé', r.err)
+r = await call('instru_mis_en_examen', { numero: 'JIRS AC 26/01', operation: 'ajouter', nom: 'Jean DUPONT' })
+attendu('MEX en doublon (ordre inversé) refusé', r.err)
 
 perso = lire('instructions-audran').dossiers.find((d) => d.id === 42)
 groupe = lire('instructions-shared__audran__collegue').dossiers.find((d) => d.id === 42)
