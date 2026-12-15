@@ -1,6 +1,9 @@
 /**
  * SIRAL — le connecteur lit le module instruction UNE fois par dossier.
  *
+ * Le connecteur ne lit que les coffres du magistrat qui a remis les clés
+ * et de son groupe de partage réciproque, comme son app.
+ *
  * Un même dossier vit dans plusieurs coffres `instructions-*` (coffre
  * personnel de chaque magistrat + coffre de groupe partagé). Le connecteur
  * doit les fusionner comme l'app (InstructionSyncService.mergeMany) : union
@@ -28,7 +31,7 @@ const { allInstructionDossiers, listInstructionDossiers } = await import(`${REPO
 const { computeInstructionStats } = await import(`${REPO}/lib/stats/instructionCore.mjs`)
 
 const keyGlobal = crypto.randomBytes(32)
-const keys = { global: keyGlobal }
+const keys = { global: keyGlobal, grantedBy: 'audran' }
 const ecrire = (name, payload) => fs.writeFileSync(path.join(VAULTS, `${name}.json`), JSON.stringify(encryptJson(keyGlobal, payload)))
 
 const base = {
@@ -43,8 +46,12 @@ const C_supprime = { ...base, id: 3, numeroInstruction: 'C', dateMiseAJour: '202
 
 // Trois copies : celle d'Audran (à jour), celle de la collègue (ancienne
 // version de A, et C qu'Audran a supprimé ensuite), le coffre de groupe.
-ecrire('instructions-audran', { dossiers: [A_recent, B], deletedIds: [{ id: 3, deletedAt: '2026-02-01T00:00:00Z' }] })
-ecrire('instructions-jade', { dossiers: [A_ancien, B, C_supprime], deletedIds: [] })
+ecrire('instructions-audran', { dossiers: [A_recent, B], deletedIds: [{ id: 3, deletedAt: '2026-02-01T00:00:00Z' }], shareWith: ['jade', 'paul'] })
+ecrire('instructions-jade', { dossiers: [A_ancien, B, C_supprime], deletedIds: [], shareWith: ['audran'] })
+// Hors groupe : Paul ne partage pas en retour, Zoé ne partage avec personne.
+const D = { ...base, id: 4, numeroInstruction: 'D', dateMiseAJour: '2026-01-01T00:00:00Z', cotesTomes: 7, misEnExamen: [mex(9, 'detenu')] }
+ecrire('instructions-paul', { dossiers: [D], deletedIds: [], shareWith: [] })
+ecrire('instructions-zoe', { dossiers: [D], deletedIds: [] })
 ecrire('instructions-shared__audran__jade', { dossiers: [A_recent, B], deletedIds: [{ id: 3, deletedAt: '2026-02-01T00:00:00Z' }] })
 
 let fails = 0
@@ -55,6 +62,9 @@ check(all.length === 2, `2 dossiers lus (obtenu ${all.length})`)
 const a = all.find((d) => d.id === 1)
 check(a?.cotesTomes === 100 && a?.misEnExamen.length === 2, 'la copie la plus récente de A gagne')
 check(!all.some((d) => d.id === 3), 'le dossier supprimé (tombstone) est écarté')
+
+check(!all.some((d) => d.id === 4), 'les cabinets hors groupe (partage non réciproque, aucun partage) sont exclus')
+check(allInstructionDossiers({ global: keyGlobal, grantedBy: 'zoe' }).map((d) => d.id).join() === '4', 'un magistrat sans groupe ne voit que son coffre')
 
 const st = computeInstructionStats(all)
 check(st.cotesTotal === 150, `cotes totales 150 (obtenu ${st.cotesTotal})`)

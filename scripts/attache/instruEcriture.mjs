@@ -13,9 +13,9 @@
  * en partage, coffre de groupe) — writeVault archive la version précédente :
  * toute écriture est réversible.
  */
-import fs from 'node:fs'
-import { attacheTj, tjDataDir, readVault, writeVault, withFileLock } from './store.mjs'
-import { encryptJson, decryptJson } from './crypto.mjs'
+import { attacheTj, writeVault, withFileLock } from './store.mjs'
+import { encryptJson } from './crypto.mjs'
+import { instructionVaultsDuGroupe } from './instru.mjs'
 import { natinfEntry } from './natinf.mjs'
 
 function authorOf(keys) {
@@ -30,15 +30,6 @@ function matchNumero(d, numero) {
   const w = normNum(numero)
   return (d.numeroInstruction && normNum(d.numeroInstruction) === w)
     || (d.numeroParquet && normNum(d.numeroParquet) === w)
-}
-
-/** Tous les coffres `instructions-<user>` du TJ confié (même énumération que instru.mjs). */
-function vaultNames() {
-  const dir = tjDataDir(attacheTj(), 'vaults')
-  if (!fs.existsSync(dir)) return []
-  return fs.readdirSync(dir)
-    .filter((f) => f.startsWith('instructions-') && f.endsWith('.json'))
-    .map((f) => f.slice(0, -'.json'.length))
 }
 
 // Ids numériques comme l'app (Date.now() + aléa), uniques dans un même appel.
@@ -101,16 +92,9 @@ export function calculatePeriodeDPEnd(dateDebut, dureeMois) {
 
 // ── Chargement / écriture ──
 
+/** Coffres du magistrat et de son groupe — même périmètre que les lectures (instru.mjs). */
 function loadVaults(keys) {
-  const out = []
-  for (const name of vaultNames()) {
-    const env = readVault(attacheTj(), name)
-    if (!env) continue
-    let payload
-    try { payload = decryptJson(keys.global, env) } catch { continue }
-    out.push({ name, payload })
-  }
-  return out
+  return instructionVaultsDuGroupe(keys)
 }
 
 /**
