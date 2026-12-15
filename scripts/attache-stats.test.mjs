@@ -33,7 +33,7 @@ const { grantKeyring } = await import(`${REPO}/scripts/attache/keyring.mjs`)
 // ── Clés : global + ctx-crimorg
 const keyGlobal = crypto.randomBytes(32)
 const keyCtx = crypto.randomBytes(32)
-grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'Audran CHEVALIER')
+grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'audran')
 
 // ── Données réalistes : 6 enquêtes, résultats d'audience S1 2026
 const enquetes = [

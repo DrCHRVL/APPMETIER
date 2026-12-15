@@ -33,7 +33,7 @@ const { encryptJson, encryptDocBlob } = await import(`${REPO}/scripts/attache/cr
 const { grantKeyring, loadKeyring } = await import(`${REPO}/scripts/attache/keyring.mjs`)
 const keyGlobal = crypto.randomBytes(32)
 const keyCtx = crypto.randomBytes(32)
-grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'Audran CHEVALIER')
+grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'audran')
 const keys = loadKeyring()
 
 const A = '100/1/2026 - STUP AMIENS'

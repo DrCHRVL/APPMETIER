@@ -26,27 +26,89 @@ function fdate(s) {
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString('fr-FR') : String(s).slice(0, 10)
 }
 
-/** Tous les coffres `instructions-<user>` du TJ confié. */
-function listInstructionVaultNames() {
-  const dir = tjDataDir(attacheTj(), 'vaults')
-  if (!fs.existsSync(dir)) return []
-  return fs.readdirSync(dir)
-    .filter((f) => f.startsWith('instructions-') && f.endsWith('.json'))
-    .map((f) => f.slice(0, -'.json'.length))
+/** Normalisation des usernames, identique à l'app (InstructionSyncService.sanitizeUser). */
+function sanitizeUser(u) {
+  return String(u || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64)
 }
 
-/** Dossiers de tous les cabinets lisibles, avec leur propriétaire. */
-function loadAllDossiers(keys) {
-  const out = []
-  for (const name of listInstructionVaultNames()) {
-    const env = readVault(attacheTj(), name)
-    if (!env) continue
-    let payload
-    try { payload = decryptJson(keys.global, env) } catch { continue }
-    const proprietaire = name.slice('instructions-'.length)
-    for (const d of payload?.dossiers || []) out.push({ ...d, _proprietaire: proprietaire })
+/** Clé du coffre de groupe, identique à l'app (InstructionSyncService.sharedGroupKey). */
+function sharedGroupKey(members) {
+  const uniq = Array.from(new Set(members.map(sanitizeUser))).filter(Boolean).sort()
+  return `shared__${uniq.join('__')}`.slice(0, 64)
+}
+
+function readInstructionVault(keys, name) {
+  if (!fs.existsSync(tjDataDir(attacheTj(), 'vaults', `${name}.json`))) return null
+  const env = readVault(attacheTj(), name)
+  if (!env) return null
+  try { return decryptJson(keys.global, env) } catch { return null }
+}
+
+/**
+ * Coffres `instructions-*` que voit le magistrat qui a remis les clés
+ * (`keys.grantedBy`, son identifiant de compte) — exactement ceux que fusionne
+ * son app (InstructionSyncService.performSync) : son coffre personnel, celui
+ * de chaque partenaire RÉCIPROQUE (chacun cite l'autre dans `shareWith`) et le
+ * coffre de groupe. Les cabinets des autres magistrats restent hors de portée.
+ * Rend [{ name, payload }] déchiffrés.
+ */
+export function instructionVaultsDuGroupe(keys) {
+  const me = sanitizeUser(keys?.grantedBy)
+  if (!me) return []
+  const mine = readInstructionVault(keys, `instructions-${me}`)
+  if (!mine) return []
+  const out = [{ name: `instructions-${me}`, payload: mine }]
+  const reciprocal = []
+  for (const p of new Set((mine.shareWith || []).map(sanitizeUser))) {
+    if (!p || p === me) continue
+    const pf = readInstructionVault(keys, `instructions-${p}`)
+    if (pf && Array.isArray(pf.shareWith) && pf.shareWith.map(sanitizeUser).includes(me)) {
+      reciprocal.push(p)
+      out.push({ name: `instructions-${p}`, payload: pf })
+    }
+  }
+  if (reciprocal.length) {
+    const name = `instructions-${sharedGroupKey([me, ...reciprocal])}`
+    const shared = readInstructionVault(keys, name)
+    if (shared) out.push({ name, payload: shared })
   }
   return out
+}
+
+function dossierTime(d) {
+  return Date.parse(d.dateMiseAJour || d.dateCreation || '') || 0
+}
+
+/**
+ * Dossiers du magistrat et de son groupe de partage, avec leur propriétaire.
+ *
+ * Un même dossier figure dans plusieurs coffres (coffre personnel de chaque
+ * magistrat du groupe + coffre de groupe `shared__…`). Fusion IDENTIQUE à
+ * celle de l'app (InstructionSyncService.mergeMany) : union par id, la
+ * `dateMiseAJour` la plus récente gagne, puis les tombstones (`deletedIds`)
+ * écartent les dossiers supprimés. Sans elle, chaque total est multiplié par
+ * le nombre de copies.
+ */
+function loadAllDossiers(keys) {
+  const byId = new Map()
+  const tombById = new Map()
+  for (const { name, payload } of instructionVaultsDuGroupe(keys)) {
+    const proprietaire = name.slice('instructions-'.length)
+    for (const d of payload?.dossiers || []) {
+      if (!d || typeof d.id !== 'number') continue
+      const existing = byId.get(d.id)
+      if (!existing || dossierTime(d) > dossierTime(existing)) byId.set(d.id, { ...d, _proprietaire: proprietaire })
+    }
+    for (const t of payload?.deletedIds || []) {
+      if (!t || typeof t.id !== 'number') continue
+      const prev = tombById.get(t.id)
+      if (!prev || Date.parse(t.deletedAt) > Date.parse(prev.deletedAt)) tombById.set(t.id, t)
+    }
+  }
+  return [...byId.values()].filter((d) => {
+    const t = tombById.get(d.id)
+    return !(t && dossierTime(d) <= Date.parse(t.deletedAt))
+  })
 }
 
 function matchNumero(d, numero) {
@@ -69,49 +131,20 @@ function detentionResume(mex) {
 }
 
 /**
- * Dossiers d'instruction BRUTS (tous coffres, un dossier partagé y figure une
- * fois par coffre) — pour les recherches qui doivent tout voir. Pour COMPTER,
- * utiliser dossiersInstructionFusionnes.
+ * Dossiers d'instruction BRUTS (coffres du magistrat et de son groupe) — pour les agrégats statistiques
+ * de l'onglet « Statistiques instruction » (lib/stats/instructionCore.mjs).
  */
 export function allInstructionDossiers(keys) {
   return loadAllDossiers(keys)
 }
 
-const tempsDossier = (d) => Date.parse(d?.dateMiseAJour || d?.dateCreation || '') || 0
-
 /**
- * Dossiers d'instruction tels que l'app les voit : les coffres personnels et
- * de groupe (`shared__…`) portent les MÊMES dossiers, l'app les fusionne par
- * id (la version la plus récente gagne) puis applique les suppressions
- * (InstructionSyncService.mergeMany). Sans cette fusion, chaque dossier
- * partagé compterait une fois par coffre. `contentieux` : ne garder que les
- * dossiers de ce contentieux, comme la page Statistiques (app/page.tsx).
+ * Dossiers d'instruction tels que la page Statistiques les voit : fusion des
+ * coffres du groupe (loadAllDossiers), puis filtre `contentieux` comme
+ * app/page.tsx. Sans `contentieux`, tous les dossiers fusionnés.
  */
 export function dossiersInstructionFusionnes(keys, contentieux) {
-  const parId = new Map()
-  const suppressions = new Map()
-  for (const name of listInstructionVaultNames()) {
-    const env = readVault(attacheTj(), name)
-    if (!env) continue
-    let payload
-    try { payload = decryptJson(keys.global, env) } catch { continue }
-    const proprietaire = name.slice('instructions-'.length)
-    for (const d of payload?.dossiers || []) {
-      if (!d || typeof d.id !== 'number') continue
-      const existant = parId.get(d.id)
-      if (!existant || tempsDossier(d) > tempsDossier(existant)) parId.set(d.id, { ...d, _proprietaire: proprietaire })
-    }
-    for (const t of payload?.deletedIds || []) {
-      if (!t || typeof t.id !== 'number') continue
-      const date = Date.parse(t.deletedAt) || 0
-      if (date > (suppressions.get(t.id) || 0)) suppressions.set(t.id, date)
-    }
-  }
-  return [...parId.values()].filter((d) => {
-    const suppr = suppressions.get(d.id)
-    if (suppr && tempsDossier(d) <= suppr) return false
-    return contentieux === undefined || (d.contentieuxId || '') === contentieux
-  })
+  return loadAllDossiers(keys).filter((d) => contentieux === undefined || (d.contentieuxId || '') === contentieux)
 }
 
 /**

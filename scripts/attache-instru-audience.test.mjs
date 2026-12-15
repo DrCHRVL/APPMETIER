@@ -26,7 +26,7 @@ const { encryptJson, decryptJson } = await import(`${REPO}/scripts/attache/crypt
 const { grantKeyring } = await import(`${REPO}/scripts/attache/keyring.mjs`)
 
 const keyGlobal = crypto.randomBytes(32)
-grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': crypto.randomBytes(32).toString('base64') }, 'Audran CHEVALIER')
+grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': crypto.randomBytes(32).toString('base64') }, 'audran')
 
 const DOSSIER = {
   id: 42, numeroInstruction: 'JIRS AC 26/01', numeroParquet: '85103/843/2026', cabinetId: 'cab-1',
@@ -43,8 +43,9 @@ const AUTRE = { ...DOSSIER, id: 43, numeroInstruction: 'JIRS AC 26/02', numeroPa
 const ecrire = (name, payload) => fs.writeFileSync(path.join(VAULTS, `${name}.json`), JSON.stringify(encryptJson(keyGlobal, payload)))
 const lire = (name) => decryptJson(keyGlobal, JSON.parse(fs.readFileSync(path.join(VAULTS, `${name}.json`), 'utf8')))
 const dossierDe = (vault, id = 42) => lire(vault).dossiers.find((d) => d.id === id)
-ecrire('instructions-audran', { version: 3, dossiers: [DOSSIER, AUTRE], deletedIds: [] })
-ecrire('instructions-groupe', { version: 5, dossiers: [DOSSIER], deletedIds: [] })
+ecrire('instructions-audran', { version: 3, dossiers: [DOSSIER, AUTRE], deletedIds: [], shareWith: ['collegue'] })
+ecrire('instructions-collegue', { version: 1, dossiers: [], deletedIds: [], shareWith: ['audran'] })
+ecrire('instructions-shared__audran__collegue', { version: 5, dossiers: [DOSSIER], deletedIds: [] })
 
 const child = spawn('node', [path.join(REPO, 'scripts/attache-mcp.mjs')], {
   env: { ...process.env, SIRAL_ATTACHE_RUN: 'chat' },
@@ -108,7 +109,7 @@ attendu('MARTIN renvoyé : résultat partiel', res.isPartiallyPending === true &
   && res.pendingCondamnations[0].nom === 'MARTIN Paul' && res.pendingCondamnations[0].dateAudiencePending === '2027-01-15')
 attendu('NATINF par défaut : chefs de mise en examen', JSON.stringify(res.infractionNatinfCodes) === '["7995"]', JSON.stringify(res.infractionNatinfCodes))
 attendu('dossier archivé, dateMiseAJour bumpée', d.archived === true && d.dateArchivage && d.dateMiseAJour > DOSSIER.dateMiseAJour)
-attendu('copie du coffre de groupe identique', JSON.stringify(dossierDe('instructions-groupe').resultatAudience) === JSON.stringify(res))
+attendu('copie du coffre de groupe identique', JSON.stringify(dossierDe('instructions-shared__audran__collegue').resultatAudience) === JSON.stringify(res))
 attendu('autre dossier intact', !dossierDe('instructions-audran', 43).resultatAudience && !dossierDe('instructions-audran', 43).archived)
 
 // ── Complément : MARTIN jugé à son tour, le reste demeure
