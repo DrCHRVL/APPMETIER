@@ -25,7 +25,10 @@
  */
 import { donneesContentieux } from './statistiques.mjs'
 import { attacheContentieux } from './store.mjs'
-import { allInstructionDossiers } from './instru.mjs'
+import { dossiersInstructionFusionnes } from './instru.mjs'
+import { avecResultatsInstruction, jugementsSurRenvoi, audiencesLongues } from '../../lib/stats/renvoiCore.mjs'
+import { natinfEntry } from './natinf.mjs'
+import { labelCategorie } from './nataff.mjs'
 import {
   libelleNatinf,
   infractionsDeEnquete,
@@ -59,7 +62,7 @@ import {
   stupefiantsSaisisParService,
 } from '../../lib/stats/ecranCore.mjs'
 import { formatTotaux } from '../../lib/stupefiants/catalogue.mjs'
-import { computeInstructionStats } from '../../lib/stats/instructionCore.mjs'
+import { computeInstructionStats, formatJoursInstruction, topCategoriesInstruction } from '../../lib/stats/instructionCore.mjs'
 import { ORIENTATION_DATASETS } from '../../lib/stats/chartCouleurs.mjs'
 
 // Les résolutions de référentiel (NATINF, tags d'infraction, services) vivent
@@ -115,6 +118,12 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
   const maintenant = new Date()
   const annee = anneeNormalisee(anneeBrute, maintenant)
   const { enquetes, resultats, customTags, sources } = donneesContentieux(keys)
+  // Dossiers d'instruction du contentieux, fusionnés comme dans l'app. Leurs
+  // jugements sur renvoi rejoignent la population des RÉSULTATS D'AUDIENCE
+  // (condamnations, peines…), jamais celle des statistiques générales.
+  let dossiersInstruction = []
+  try { dossiersInstruction = dossiersInstructionFusionnes(keys, attacheContentieux()) } catch { /* module instruction absent */ }
+  const populationAudience = avecResultatsInstruction(resultats, dossiersInstruction)
 
   const infractionsDe = (e) => infractionsDeEnquete(e, customTags)
   const mois = moisAffiches(annee, maintenant)
@@ -126,11 +135,11 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
   const deferements = deferementsAnnee(resultats, annee, { maintenant, enquetes })
   const ouvertures = ouverturesAnnee(enquetes, annee, maintenant)
   const actes = actesAnnee(enquetes, annee, maintenant)
-  const comparatif = comparatifAnneePrecedente(resultats, enquetes, annee, maintenant)
+  const comparatif = comparatifAnneePrecedente(resultats, enquetes, annee, maintenant, { resultatsAudience: populationAudience })
   const services = repartitionServices(resultats, enquetes, annee, servicesDeEnquete, maintenant)
   const suivi = suiviParquetExterieur(resultats, enquetes, annee)
-  const audience = statsAudienceAnnee(resultats, enquetes, annee)
-  const statsMois = Object.fromEntries(mois.map((m) => [m, statsAudienceMois(resultats, enquetes, annee, m)]))
+  const audience = statsAudienceAnnee(populationAudience, enquetes, annee)
+  const statsMois = Object.fromEntries(mois.map((m) => [m, statsAudienceMois(populationAudience, enquetes, annee, m)]))
   const parMoisDe = (champ) => Object.fromEntries(mois.map((m) => [m, statsMois[m]?.[champ] || 0]))
 
   // ── Section « Statistiques générales »
@@ -252,17 +261,33 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
   ]
 
   // ── Section « Résultats d'audience »
-  const classements = orientationDetail(resultats, enquetes, annee, 'isClassement', infractionsDe, { maintenant, statsFenetre: audience })
-  const oi = orientationDetail(resultats, enquetes, annee, 'isOI', infractionsDe, { maintenant, statsFenetre: audience })
-  const gerer = interdictionsGererParInfraction(resultats, annee, libelleNatinf)
-  const paraitre = interdictionsParaitreDetail(resultats, enquetes, annee, libelleNatinf)
+  const classements = orientationDetail(populationAudience, enquetes, annee, 'isClassement', infractionsDe, { maintenant, statsFenetre: audience })
+  const oi = orientationDetail(populationAudience, enquetes, annee, 'isOI', infractionsDe, { maintenant, statsFenetre: audience })
+  const gerer = interdictionsGererParInfraction(populationAudience, annee, libelleNatinf)
+  const paraitre = interdictionsParaitreDetail(populationAudience, enquetes, annee, libelleNatinf)
   const delta = deltaSaisiesConfiscations(audience)
-  const stups = stupefiantsSaisisParService(resultats, enquetes, annee, servicesDeEnquete)
-  const parTypeAudience = peinesParTypeAudience(resultats, annee)
-  const relaxes = relaxesDetail(resultats, enquetes, annee, libelleNatinf, { maintenant })
+  const stups = stupefiantsSaisisParService(populationAudience, enquetes, annee, servicesDeEnquete)
+  const parTypeAudience = peinesParTypeAudience(populationAudience, annee)
+  const relaxes = relaxesDetail(populationAudience, enquetes, annee, libelleNatinf, { maintenant })
+  const renvois = jugementsSurRenvoi(dossiersInstruction, enquetes, resultats, (r) => anneeDe(r.dateAudience) === annee)
+  // « 6 + 12 » (moyenne ferme + moyenne sursis) → nombres, et le total affiché
+  // par l'écran (« 18.0 dont 12.0 »).
+  const mixte = (txt) => {
+    if (!txt) return null
+    const [ferme, sursis] = String(txt).split(' + ').map(Number)
+    return { fermeMois: ferme || 0, sursisMois: sursis || 0, totalMois: Math.round(((ferme || 0) + (sursis || 0)) * 10) / 10 }
+  }
 
   const peinesParInfraction = Object.fromEntries(
-    Object.entries(audience?.peinesParInfraction || {}).map(([cle, p]) => [libelleNatinf(cle), p]),
+    Object.entries(audience?.peinesParInfraction || {}).map(([cle, p]) => {
+      // L'écran affiche le mixte probatoire arrondi au demi-mois : « 18 dont 12 ».
+      const mp = mixte(p.moyenneMixtesProbation)
+      const demi = (n) => Math.round(n * 2) / 2
+      return [libelleNatinf(cle), {
+        ...p,
+        ...(mp ? { mixteProbatoireAffiche: `${demi(mp.fermeMois + mp.sursisMois)} dont ${demi(mp.sursisMois)} avec sursis probatoire` } : {}),
+      }]
+    }),
   )
 
   const resultatsAudience = audience ? [
@@ -273,7 +298,7 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
         dontDeferements: audience.nombreDeferements || 0,
         nombreAudiences: audience.nombreAudiences || 0,
       },
-      regle: '1 par dossier pour une CI, une OI, une CDD ou un classement ; 1 par PRÉVENU pour une CRPC.',
+      regle: '1 par dossier pour une CI, une OI, une CDD ou un classement ; 1 par PRÉVENU pour une CRPC. Les jugements sur renvoi après information (ORTC) ne sont PAS des orientations : ils n\'y figurent pas (l\'enquête d\'origine est déjà comptée en ouverture d\'information).',
     }),
     carte('Orientation par mois', 'ventilation mensuelle', {
       detail: Object.fromEntries(mois.map((m) => [libelleMois(m),
@@ -282,8 +307,16 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
     }),
     carte('Condamnations', audience.nombreCondamnations || 0, {
       sousTitre: 'Toutes enquêtes confondues',
-      detail: { parMois: serie(parMoisDe('nombreCondamnations'), mois) },
-      regle: 'Chaque personne condamnée compte une fois, dans le dossier où elle est jugée. Les RELAXES en sont exclues — voir la carte « Relaxes ».',
+      detail: {
+        moyenneParAudience: audience.nombreAudiences > 0 ? Number((audience.nombreCondamnations / audience.nombreAudiences).toFixed(1)) : 0,
+        nombreAudiences: audience.nombreAudiences || 0,
+        dontSurRenvoiApresInformation: {
+          condamnations: parTypeAudience.find((t) => t.type === 'ORTC')?.total || 0,
+          dossiersInstructionJuges: audience.nombreORTC || 0,
+        },
+        parMois: serie(parMoisDe('nombreCondamnations'), mois),
+      },
+      regle: 'Chaque personne condamnée compte une fois, dans le dossier où elle est jugée. Les RELAXES en sont exclues — voir la carte « Relaxes ». Comprend les jugements du tribunal correctionnel sur ordonnance de renvoi (dossiers d\'instruction), détaillés dans la carte « Jugements sur renvoi après information ».',
     }),
     carte('Relaxes', relaxes.total, {
       sousTitre: 'Personnes jugées et non condamnées',
@@ -313,8 +346,8 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
         prisonFermeUniquement: { moyenneMois: audience.moyennePrison, nombre: audience.nombrePeinesFermes, tauxPct: audience.tauxPeinesFermes },
         sursisProbatoireUniquement: { moyenneMois: audience.moyenneProbation, nombre: audience.nombrePeinesProbation, tauxPct: audience.tauxPeinesProbation },
         sursisSimpleUniquement: { moyenneMois: audience.moyenneSimple, nombre: audience.nombrePeinesSimple, tauxPct: audience.tauxPeinesSimple },
-        mixteAvecSursisProbatoire: { moyenne: audience.moyenneMixtesProbation, nombre: audience.nombrePeinesMixtesProbation, tauxPct: audience.tauxPeinesMixtesProbation },
-        mixteAvecSursisSimple: { moyenne: audience.moyenneMixtesSimple, nombre: audience.nombrePeinesMixtesSimple, tauxPct: audience.tauxPeinesMixtesSimple },
+        mixteAvecSursisProbatoire: { moyenne: audience.moyenneMixtesProbation, ...mixte(audience.moyenneMixtesProbation), nombre: audience.nombrePeinesMixtesProbation, tauxPct: audience.tauxPeinesMixtesProbation },
+        mixteAvecSursisSimple: { moyenne: audience.moyenneMixtesSimple, ...mixte(audience.moyenneMixtesSimple), nombre: audience.nombrePeinesMixtesSimple, tauxPct: audience.tauxPeinesMixtesSimple },
         tauxSursisPct: audience.tauxSursis,
       },
       regle: 'Chaque condamnation est classée dans UNE catégorie (ferme pur, probatoire pur, simple pur, mixte probatoire, mixte simple) ; les moyennes se calculent sur cette catégorie. Les moyennes mixtes se lisent « ferme + sursis ».',
@@ -361,6 +394,7 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
         totalAvoirs: euros(audience.totalArgent),
         objetsMobiliers: audience.totalObjets || 0,
         dossiersAvecStupefiants: audience.totalStupefiants || 0,
+        ratioBiensParCondamnation: Number((audience.ratioConfiscations || 0).toFixed(2)),
       },
       regle: 'Ce que le tribunal a effectivement confisqué. À ne PAS confondre avec les saisies d\'enquête.',
     }),
@@ -407,7 +441,18 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
     carte('Peines moyennes par type d\'audience', parTypeAudience.length, {
       sousTitre: `Condamnations de l'année ${annee}`,
       detail: parTypeAudience,
-      regle: 'Ventilation ferme pur / sursis probatoire pur / mixte, par type d\'audience (CRPC-Def, CI, COPJ, CDD). Le « mixte » se lit « total dont sursis ».',
+      regle: 'Ventilation ferme pur / sursis probatoire pur / mixte, par type d\'audience (CRPC-Def, CI, COPJ, CDD, ORTC = tribunal correctionnel sur renvoi après information). Le « mixte » se lit « total dont sursis ».',
+    }),
+    carte('Jugements sur renvoi après information', renvois.length, {
+      sousTitre: 'Dossiers d\'instruction jugés dans l\'année (tribunal correctionnel sur ordonnance de renvoi)',
+      detail: {
+        condamnes: renvois.reduce((n, r) => n + r.condamnes, 0),
+        relaxes: renvois.reduce((n, r) => n + r.relaxes, 0),
+        moisFerme: renvois.reduce((n, r) => n + r.moisFerme, 0),
+        audiencesSurPlusieursJours: audiencesLongues(renvois),
+        dossiers: renvois,
+      },
+      regle: 'Résultats saisis sur les dossiers d\'instruction (page Archives du module instruction, ou instru_enregistrer_audience). Comptés dans les condamnations, les peines, les amendes, les interdictions et les confiscations ; JAMAIS dans les orientations ni les procédures terminées. `enqueteOrigine` : enquête préliminaire du dossier — `explicite` = lien saisi sur le dossier ; `numero` (même n° de parquet) et `mis_en_cause` (noms communs, chronologie cohérente) = DÉTECTION à faire confirmer au magistrat ; null = aucune trouvée. Un dossier absent de cette liste n\'a pas de résultat daté dans l\'année. `joursAudience` : durée du procès (1 jour si non renseignée) ; `audiencesSurPlusieursJours` ne retient que celles de 2 jours et plus.',
     }),
     carte('Classements sans suite', classements.nombre, {
       sousTitre: `${classements.partDesOrientationsPct}% des orientations`,
@@ -435,60 +480,93 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
     regle: `Aucun résultat d'audience daté en ${annee} : l'écran affiche « Aucune donnée disponible pour l'année ${annee} ».`,
   })]
 
-  // ── Section « Statistiques instruction »
+  // ── Section « Statistiques instruction » — même titres, mêmes valeurs et
+  // mêmes arrondis que les cartes de l'écran (components/stats/InstructionStats.tsx).
   let instruction = null
-  try {
-    const dossiers = allInstructionDossiers(keys)
-    if (dossiers.length) {
-      const s = computeInstructionStats(dossiers, maintenant)
-      const arrondi = (n) => Math.round(n)
-      instruction = [
-        carte('Dossiers d\'instruction', s.nbDossiers, {
-          detail: {
-            actifs: s.nbDossiersActifs,
-            archives: s.nbDossiersArchives,
-            auReglement: s.nbDossiersAuReglement,
-            article175Recu: s.nbDossiers175Recu,
-            requisitoiresDefinitifsRediges: s.nbDossiersReqDef,
-            ordonnanceRendue: s.nbDossiersOrdonnance,
-          },
-          regle: 'Photographie du stock ACTUEL — indépendante de l\'année sélectionnée.',
-        }),
-        carte('Mis en examen', s.nbMisEnExamen, {
-          detail: { detenus: s.nbDetenus, controleJudiciaire: s.nbCJ, arse: s.nbARSE, libres: s.nbLibres },
-          regle: 'Sur les dossiers actifs. Un MEX sans mesure de sûreté renseignée est compté LIBRE : détenus + CJ + ARSE + libres = total.',
-        }),
-        carte('Âge des dossiers', `${arrondi(s.ageMoyenDossiersActifs)} jours`, {
-          detail: {
-            ageMoyenActifsJours: arrondi(s.ageMoyenDossiersActifs),
-            ageMaxActifJours: arrondi(s.ageMaxDossierActif),
-            ageMoyenAuReglementJours: arrondi(s.ageMoyenAuReglement),
-          },
-          regle: 'Depuis la date d\'ouverture de l\'information.',
-        }),
-        carte('Demandes de mise en liberté', s.nbDmlTotal, {
-          detail: { enAttente: s.nbDmlEnAttente, moyenneParDossier: Math.round(s.dmlMoyenParDossier * 10) / 10 },
-          regle: 'Sur les dossiers actifs.',
-        }),
-        carte('Cotes', s.cotesTotal, {
-          detail: { moyenneParDossier: Math.round(s.cotesMoyennes * 10) / 10 },
-          regle: 'Tomes/cotes renseignés sur les dossiers actifs.',
-        }),
-        carte('Dossiers à régler (art. 175 CPP)', s.dossiersARegler.total, {
-          detail: {
-            avecDetenu: s.dossiersARegler.avecDetenu,
-            echeances: s.dossiersARegler.urgents,
-            delaiDetenuJours: 30,
-          },
-          regle: '175 rendu : le règlement d\'un dossier avec détenu est dû dans le mois. Une échéance marquée `approx` repose sur la dernière modification du dossier, faute de date de 175 enregistrée.',
-        }),
-        carte('Délai moyen de clôture par cabinet', Object.keys(s.ageMoyenClotureParCabinet).length, {
-          detail: s.ageMoyenClotureParCabinet,
-          regle: 'Sur les dossiers archivés : âge moyen simple et âge pondéré par le nombre de mis en examen.',
-        }),
-      ]
-    }
-  } catch { /* module instruction absent : section omise */ }
+  if (dossiersInstruction.length) {
+    const s = computeInstructionStats(dossiersInstruction, maintenant)
+    const jours = (n) => Math.round(n)
+    const nombre = (n, chiffres = 1) => (Number.isInteger(n) ? n : Number(n.toFixed(chiffres)))
+    // Libellés des cabinets : ceux par défaut de l'app (« cab-3 » → « Cabinet 3 ») ;
+    // un cabinet personnalisé n'est connu que du poste du magistrat.
+    const libelleCabinet = (id) => (id === 'inconnu' ? 'Cabinet inconnu' : (/^cab-(\d+)$/.exec(id) ? `Cabinet ${id.slice(4)}` : id))
+    const categorieDe = (inf) => labelCategorie(
+      (inf?.natinfCode ? natinfEntry(inf.natinfCode) : null)
+      || { code: inf?.natinfCode || '', libelle: inf?.qualification || '', theme: undefined },
+    )
+    const cabinets = Object.entries(s.ageMoyenClotureParCabinet)
+      .sort(([, a], [, b]) => a.agePondereParMexJours - b.agePondereParMexJours)
+    instruction = [
+      carte('Dossiers d\'instruction', s.nbDossiersActifs, {
+        sousTitre: `actifs · ${s.nbDossiersArchives} archivés · ${s.nbDossiers} au total`,
+        detail: {
+          actifs: s.nbDossiersActifs,
+          archives: s.nbDossiersArchives,
+          total: s.nbDossiers,
+          auReglement: s.nbDossiersAuReglement,
+          article175Recu: s.nbDossiers175Recu,
+          requisitoiresDefinitifsRediges: s.nbDossiersReqDef,
+          ordonnanceRendue: s.nbDossiersOrdonnance,
+        },
+        regle: 'Photographie du stock ACTUEL — indépendante de l\'année sélectionnée. Dossiers du contentieux, chaque dossier compté une fois même s\'il est partagé entre magistrats. Au règlement = 175 reçu + réquisitoires définitifs rédigés.',
+      }),
+      carte('Mis en examen', s.nbMisEnExamen, {
+        sousTitre: 'total dossiers actifs',
+        detail: { detenus: s.nbDetenus, arse: s.nbARSE, controleJudiciaire: s.nbCJ, libres: s.nbLibres },
+        regle: 'Sur les dossiers actifs. Un MEX sans mesure de sûreté renseignée est compté LIBRE : détenus + CJ + ARSE + libres = total.',
+      }),
+      carte('Âge des dossiers', formatJoursInstruction(s.ageMoyenDossiersActifs), {
+        sousTitre: 'âge moyen dossiers actifs',
+        detail: {
+          auReglement: formatJoursInstruction(s.ageMoyenAuReglement),
+          dossierLePlusAncien: formatJoursInstruction(s.ageMaxDossierActif),
+          enJours: { ageMoyenActifs: jours(s.ageMoyenDossiersActifs), ageMoyenAuReglement: jours(s.ageMoyenAuReglement), ageMax: jours(s.ageMaxDossierActif) },
+        },
+        regle: 'Depuis la date d\'ouverture de l\'information. Affichage de l\'écran : en jours sous 60 jours, sinon en mois de 30 jours arrondis.',
+      }),
+      carte('Volume procédural', nombre(s.cotesMoyennes), {
+        sousTitre: 'cotes/tomes par dossier (moyenne)',
+        detail: {
+          cotesTotales: s.cotesTotal,
+          dmlParDossier: nombre(s.dmlMoyenParDossier, 2),
+          dmlEnAttente: s.nbDmlEnAttente,
+          dmlTotal: s.nbDmlTotal,
+        },
+        regle: 'Sur les dossiers actifs : cotes/tomes renseignés et demandes de mise en liberté de tous leurs mis en examen.',
+      }),
+      carte('Dossiers à régler (art. 175 CPP)', s.dossiersARegler.total, {
+        sousTitre: '175 rendu',
+        detail: {
+          avecDetenu: s.dossiersARegler.avecDetenu,
+          echeances: s.dossiersARegler.urgents,
+          delaiDetenuJours: 30,
+        },
+        regle: '175 rendu = avis de fin d\'information. Le règlement d\'un dossier avec détenu est dû dans le mois. Une échéance marquée `approx` repose sur la dernière modification du dossier, faute de date de 175 enregistrée.',
+      }),
+      carte('Répartition des mesures de sûreté', s.nbMisEnExamen, {
+        sousTitre: 'Mis en examen — dossiers actifs',
+        detail: { 'Détenu': s.nbDetenus, ARSE: s.nbARSE, 'Contrôle judiciaire': s.nbCJ, Libre: s.nbLibres },
+        regle: 'Camembert de l\'écran : mêmes nombres que la carte « Mis en examen ».',
+      }),
+      carte('Principales catégories d\'infraction', topCategoriesInstruction(dossiersInstruction, categorieDe).length, {
+        sousTitre: 'Top 8 — catégories NATINF des MEX (dossiers actifs)',
+        detail: Object.fromEntries(topCategoriesInstruction(dossiersInstruction, categorieDe)),
+        regle: 'Chefs de mise en examen des dossiers actifs, rangés dans les catégories NATINF de la page (taxonomie Mémento) ; un dossier compte une fois par catégorie qu\'il touche.',
+      }),
+      carte('Délai moyen de clôture par cabinet', cabinets.length, {
+        sousTitre: 'Dossiers archivés — pondération par nombre de mis en examen',
+        detail: cabinets.map(([id, v]) => ({
+          cabinet: libelleCabinet(id),
+          dossiers: v.nbDossiers,
+          misEnExamen: v.nbMexTotal,
+          ageMoyenBrut: formatJoursInstruction(v.ageMoyenJours),
+          pondereParNbMex: formatJoursInstruction(v.agePondereParMexJours),
+          enJours: { ageMoyenBrut: jours(v.ageMoyenJours), pondereParNbMex: jours(v.agePondereParMexJours) },
+        })),
+        regle: 'Sur les dossiers archivés : de l\'ouverture à l\'archivage, âge moyen simple et âge pondéré par le nombre de mis en examen ; cabinets du plus rapide au plus lent (pondéré).',
+      }),
+    ]
+  }
 
   return {
     ecran: 'Page « Statistiques » de SIRAL',

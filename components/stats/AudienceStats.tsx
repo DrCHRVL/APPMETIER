@@ -22,6 +22,8 @@ import {
   relaxesDetail,
 } from '@/lib/stats/ecranCore.mjs';
 import { formatTotaux } from '@/lib/stupefiants/catalogue.mjs';
+import { resultatsInstruction, jugementsSurRenvoi, audiencesLongues } from '@/lib/stats/renvoiCore.mjs';
+import type { DossierInstruction } from '@/types/instructionTypes';
 import { useTags } from '@/hooks/useTags';
 import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, BarElement } from 'chart.js';
 import { Pie, Bar } from 'react-chartjs-2';
@@ -170,9 +172,15 @@ interface AudienceStatsProps {
   contentieuxId?: string;
   enquetesByContentieux?: Map<ContentieuxId, Enquete[]>;
   contentieuxDefs?: ContentieuxDefinition[];
+  /**
+   * Dossiers d'instruction du périmètre : leurs jugements sur renvoi entrent
+   * dans les condamnations et les peines (jamais dans les orientations ni les
+   * procédures terminées — cf. lib/stats/renvoiCore.mjs).
+   */
+  instructions?: DossierInstruction[];
 }
 
-export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesByContentieux, contentieuxDefs }: AudienceStatsProps) => {
+export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesByContentieux, contentieuxDefs, instructions }: AudienceStatsProps) => {
   const [yearlyStats, setYearlyStats] = useState<AudienceStatsType | null>(null);
   const [monthlyStats, setMonthlyStats] = useState<{ [key: number]: AudienceStatsType | null }>({});
 
@@ -196,8 +204,7 @@ export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesB
   // back sur `crimorg` pour les résultats legacy non migrés.
   const scopedResultats = useMemo(() => {
     const all = audienceState?.resultats || {};
-    if (contentieuxId === 'global') return all;
-    return Object.fromEntries(
+    const base = contentieuxId === 'global' ? all : Object.fromEntries(
       Object.entries(all).filter(([, r]) => {
         const ctx = r.contentieuxId || 'crimorg';
         // Inclure les procédures de permanence (résultats directs) : leur
@@ -206,7 +213,14 @@ export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesB
         return ctx === contentieuxId && (r.isDirectResult === true || enqueteIds.has(r.enqueteId));
       })
     );
-  }, [audienceState?.resultats, enqueteIds, contentieuxId]);
+    // Jugements sur renvoi (dossiers d'instruction du périmètre), clé propre
+    // pour ne jamais écraser un résultat d'enquête de même id.
+    const renvois = resultatsInstruction(instructions || []) as ResultatAudience[];
+    return {
+      ...base,
+      ...Object.fromEntries(renvois.map(r => [`instruction__${r.contentieuxId || ''}__${r.enqueteId}`, r])),
+    };
+  }, [audienceState?.resultats, enqueteIds, contentieuxId, instructions]);
 
   const getMonthsToShow = () => {
     const lastMonth = selectedYear === currentDate.getFullYear() ?
@@ -250,6 +264,9 @@ export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesB
           return ctx === def.id && (r.isDirectResult === true || cEnqueteIds.has(r.enqueteId));
         })
       );
+      // Jugements sur renvoi du contentieux (dossiers d'instruction).
+      resultatsInstruction((instructions || []).filter(d => (d.contentieuxId || '') === def.id))
+        .forEach((r: ResultatAudience) => { cResultats[`instruction__${def.id}__${r.enqueteId}`] = r; });
 
       // Même définition que les cartes (getYearlyStats), pour que la somme des
       // contentieux colle aux totaux affichés au-dessus.
@@ -259,7 +276,7 @@ export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesB
 
       return { def, total, relaxes };
     });
-  }, [isGlobal, enabledDefs, enquetesByContentieux, audienceState?.resultats, selectedYear]);
+  }, [isGlobal, enabledDefs, enquetesByContentieux, audienceState?.resultats, selectedYear, instructions]);
 
   if (!yearlyStats) {
     return (
@@ -415,6 +432,20 @@ export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesB
                       Hors {yearlyStats.nombreRelaxes} relaxe{yearlyStats.nombreRelaxes > 1 ? 's' : ''} (carte dédiée)
                     </p>
                   )}
+                  {(yearlyStats.nombreORTC || 0) > 0 && (() => {
+                    const surRenvoi = peinesParAudience.find(p => p.type === 'ORTC')?.total || 0;
+                    const longues = audiencesLongues(
+                      jugementsSurRenvoi(instructions || [], enquetes, [], (r: ResultatAudience) => new Date(r.dateAudience).getFullYear() === selectedYear),
+                    );
+                    return (
+                      <p className="text-xs text-gray-500 mt-1">
+                        Dont {surRenvoi} sur renvoi après information ({yearlyStats.nombreORTC} dossier{yearlyStats.nombreORTC > 1 ? 's' : ''} d'instruction jugé{yearlyStats.nombreORTC > 1 ? 's' : ''})
+                        {longues.nombre > 0 && (
+                          <> · {longues.nombre} audience{longues.nombre > 1 ? 's' : ''} sur plusieurs jours ({longues.totalJours} jours)</>
+                        )}
+                      </p>
+                    );
+                  })()}
                   <div className="mt-4 pt-4 border-t space-y-1">
                     {getMonthsToShow().map(month => {
                       const count = monthlyStats[month]?.nombreCondamnations || 0;
@@ -1169,7 +1200,7 @@ export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesB
             <div className="space-y-4">
               {peinesParAudience.map(({ type, total, fermePur, probatoirePur, mixte }) => (
                 <div key={type} className="bg-gray-50 p-4 rounded-lg">
-                  <div className="font-medium mb-2">{type}</div>
+                  <div className="font-medium mb-2">{type === 'ORTC' ? 'TC sur renvoi (ORTC)' : type}</div>
                   <div className="space-y-2">
                     {fermePur.nombre > 0 && (
                       <div className="flex justify-between">

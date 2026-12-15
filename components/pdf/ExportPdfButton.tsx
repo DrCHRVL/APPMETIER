@@ -9,7 +9,9 @@ import { useInfractionNatinf } from '@/hooks/useInfractionNatinf';
 import { useInstructionStats } from '@/hooks/useInstructionStats';
 import { Enquete } from '@/types/interfaces';
 import type { DossierInstruction } from '@/types/instructionTypes';
+import type { ResultatAudience } from '@/types/audienceTypes';
 import { getYearlyStats, getMonthlyStats } from '@/utils/audienceStats';
+import { avecResultatsInstruction } from '@/lib/stats/renvoiCore.mjs';
 import { exportStatsPdf, PdfExportData, type PdfExportOptions } from '@/utils/generateStatsPdf';
 import { ExportPdfOptionsModal } from '../modals/ExportPdfOptionsModal';
 import { UserManager } from '@/utils/userManager';
@@ -170,11 +172,14 @@ export const ExportPdfButton = ({
         Object.entries(obj).sort(([, a], [, b]) => b - a).map(([service, count]) => ({ service, count }));
 
       // Stats audience annuelles et mensuelles
-      const yearlyStats = getYearlyStats(resultats, enquetes, selectedYear);
+      // Population des résultats d'audience : enquêtes + jugements sur renvoi
+      // des dossiers d'instruction (même règle que l'écran, cf. renvoiCore).
+      const resultatsAudience = avecResultatsInstruction(resultats, instructions || []) as ResultatAudience[];
+      const yearlyStats = getYearlyStats(resultatsAudience, enquetes, selectedYear);
 
       const monthlyData = months.map(month => {
         const monthName = new Date(selectedYear, month).toLocaleString('fr-FR', { month: 'long' });
-        const mStats = getMonthlyStats(resultats, enquetes, selectedYear, month);
+        const mStats = getMonthlyStats(resultatsAudience, enquetes, selectedYear, month);
         return {
           mois: monthName,
           condamnations: mStats?.nombreCondamnations || 0,
@@ -222,6 +227,8 @@ export const ExportPdfButton = ({
         // Aligné sur l'écran (InfractionStats) : « Hors classements sans suite
         // et ouvertures d'information ».
         if (ar.isClassement || ar.isOI) return false;
+        // Audience fixée mais pas encore tenue : pas terminée (cf. ecranCore).
+        if (ar.isAudiencePending === true) return false;
         return new Date(ar.dateAudience).getFullYear() === selectedYear;
       });
 
@@ -282,11 +289,12 @@ export const ExportPdfButton = ({
         const prelim = enquetes.filter(e => {
           if (e.statut !== 'archive') return false;
           const ar = Object.values(resultats).find(r => r.enqueteId === e.id);
-          if (!ar?.dateAudience || ar.isClassement || ar.isOI) return false;
+          if (!ar?.dateAudience || ar.isClassement || ar.isOI || ar.isAudiencePending === true) return false;
           return new Date(ar.dateAudience).getFullYear() === year;
         }).length;
         const direct = Object.values(resultats)
-          .filter(r => r.isDirectResult && !r.isClassement && !r.isOI && new Date(r.dateAudience).getFullYear() === year).length;
+          .filter(r => r.isDirectResult && !r.isClassement && !r.isOI && r.isAudiencePending !== true
+            && new Date(r.dateAudience).getFullYear() === year).length;
         return prelim + direct;
       };
       const countDeferementsForYear = (year: number) =>
@@ -302,7 +310,7 @@ export const ExportPdfButton = ({
           }
           return acc;
         }, 0);
-      const prevYearlyStats = getYearlyStats(resultats, enquetes, prevYear);
+      const prevYearlyStats = getYearlyStats(resultatsAudience, enquetes, prevYear);
       const prevTotalTerminees = countTermineesFilteredForYear(prevYear);
       const hasPrevData = prevTotalTerminees > 0 || (prevYearlyStats?.nombreCondamnations || 0) > 0;
       const comparatif = hasPrevData ? {

@@ -69,11 +69,49 @@ function detentionResume(mex) {
 }
 
 /**
- * Dossiers d'instruction BRUTS (tous coffres) — pour les agrégats statistiques
- * de l'onglet « Statistiques instruction » (lib/stats/instructionCore.mjs).
+ * Dossiers d'instruction BRUTS (tous coffres, un dossier partagé y figure une
+ * fois par coffre) — pour les recherches qui doivent tout voir. Pour COMPTER,
+ * utiliser dossiersInstructionFusionnes.
  */
 export function allInstructionDossiers(keys) {
   return loadAllDossiers(keys)
+}
+
+const tempsDossier = (d) => Date.parse(d?.dateMiseAJour || d?.dateCreation || '') || 0
+
+/**
+ * Dossiers d'instruction tels que l'app les voit : les coffres personnels et
+ * de groupe (`shared__…`) portent les MÊMES dossiers, l'app les fusionne par
+ * id (la version la plus récente gagne) puis applique les suppressions
+ * (InstructionSyncService.mergeMany). Sans cette fusion, chaque dossier
+ * partagé compterait une fois par coffre. `contentieux` : ne garder que les
+ * dossiers de ce contentieux, comme la page Statistiques (app/page.tsx).
+ */
+export function dossiersInstructionFusionnes(keys, contentieux) {
+  const parId = new Map()
+  const suppressions = new Map()
+  for (const name of listInstructionVaultNames()) {
+    const env = readVault(attacheTj(), name)
+    if (!env) continue
+    let payload
+    try { payload = decryptJson(keys.global, env) } catch { continue }
+    const proprietaire = name.slice('instructions-'.length)
+    for (const d of payload?.dossiers || []) {
+      if (!d || typeof d.id !== 'number') continue
+      const existant = parId.get(d.id)
+      if (!existant || tempsDossier(d) > tempsDossier(existant)) parId.set(d.id, { ...d, _proprietaire: proprietaire })
+    }
+    for (const t of payload?.deletedIds || []) {
+      if (!t || typeof t.id !== 'number') continue
+      const date = Date.parse(t.deletedAt) || 0
+      if (date > (suppressions.get(t.id) || 0)) suppressions.set(t.id, date)
+    }
+  }
+  return [...parId.values()].filter((d) => {
+    const suppr = suppressions.get(d.id)
+    if (suppr && tempsDossier(d) <= suppr) return false
+    return contentieux === undefined || (d.contentieuxId || '') === contentieux
+  })
 }
 
 /**

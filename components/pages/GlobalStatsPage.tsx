@@ -8,17 +8,21 @@ import { GeneralStats } from '../stats/GeneralStats';
 import { AudienceStats } from '../stats/AudienceStats';
 import { InfractionStats } from '../stats/InfractionStats';
 import { useAudience } from '@/hooks/useAudience';
+import type { DossierInstruction } from '@/types/instructionTypes';
 
 interface GlobalStatsPageProps {
   /** Enquêtes par contentieux (toutes celles accessibles) */
   enquetesByContentieux: Map<ContentieuxId, Enquete[]>;
   /** Définitions des contentieux */
   contentieuxDefs: ContentieuxDefinition[];
+  /** Tous les dossiers d'instruction (jugements sur renvoi des résultats d'audience). */
+  instructions?: DossierInstruction[];
 }
 
 export const GlobalStatsPage = ({
   enquetesByContentieux,
   contentieuxDefs,
+  instructions,
 }: GlobalStatsPageProps) => {
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const { isLoading } = useAudience();
@@ -75,7 +79,7 @@ export const GlobalStatsPage = ({
       <div className="space-y-8">
         <div>
           <h3 className="text-lg font-semibold text-gray-700 mb-3">Statistiques générales</h3>
-          <GeneralStats enquetes={allEnquetes} selectedYear={selectedYear} contentieuxId="global" enquetesByContentieux={enquetesByContentieux} contentieuxDefs={contentieuxDefs} />
+          <GeneralStats enquetes={allEnquetes} selectedYear={selectedYear} contentieuxId="global" enquetesByContentieux={enquetesByContentieux} contentieuxDefs={contentieuxDefs} instructions={instructions} />
         </div>
 
         <div>
@@ -85,7 +89,7 @@ export const GlobalStatsPage = ({
 
         <div>
           <h3 className="text-lg font-semibold text-gray-700 mb-3">Résultats d'audience</h3>
-          <AudienceStats enquetes={allEnquetes} selectedYear={selectedYear} contentieuxId="global" enquetesByContentieux={enquetesByContentieux} contentieuxDefs={contentieuxDefs} />
+          <AudienceStats enquetes={allEnquetes} selectedYear={selectedYear} contentieuxId="global" enquetesByContentieux={enquetesByContentieux} contentieuxDefs={contentieuxDefs} instructions={instructions} />
         </div>
       </div>
     </div>

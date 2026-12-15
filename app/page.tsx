@@ -2138,6 +2138,7 @@ return (
             <GlobalStatsPage
               enquetesByContentieux={overboardData}
               contentieuxDefs={contentieuxDefs}
+              instructions={instructions}
             />
           )}
         </main>
