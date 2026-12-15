@@ -35,18 +35,44 @@ function listInstructionVaultNames() {
     .map((f) => f.slice(0, -'.json'.length))
 }
 
-/** Dossiers de tous les cabinets lisibles, avec leur propriétaire. */
+function dossierTime(d) {
+  return Date.parse(d.dateMiseAJour || d.dateCreation || '') || 0
+}
+
+/**
+ * Dossiers de tous les cabinets lisibles, avec leur propriétaire.
+ *
+ * Un même dossier figure dans plusieurs coffres (coffre personnel de chaque
+ * magistrat du groupe + coffre de groupe `shared__…`). Fusion IDENTIQUE à
+ * celle de l'app (InstructionSyncService.mergeMany) : union par id, la
+ * `dateMiseAJour` la plus récente gagne, puis les tombstones (`deletedIds`)
+ * écartent les dossiers supprimés. Sans elle, chaque total est multiplié par
+ * le nombre de copies.
+ */
 function loadAllDossiers(keys) {
-  const out = []
+  const byId = new Map()
+  const tombById = new Map()
   for (const name of listInstructionVaultNames()) {
     const env = readVault(attacheTj(), name)
     if (!env) continue
     let payload
     try { payload = decryptJson(keys.global, env) } catch { continue }
     const proprietaire = name.slice('instructions-'.length)
-    for (const d of payload?.dossiers || []) out.push({ ...d, _proprietaire: proprietaire })
+    for (const d of payload?.dossiers || []) {
+      if (!d || typeof d.id !== 'number') continue
+      const existing = byId.get(d.id)
+      if (!existing || dossierTime(d) > dossierTime(existing)) byId.set(d.id, { ...d, _proprietaire: proprietaire })
+    }
+    for (const t of payload?.deletedIds || []) {
+      if (!t || typeof t.id !== 'number') continue
+      const prev = tombById.get(t.id)
+      if (!prev || Date.parse(t.deletedAt) > Date.parse(prev.deletedAt)) tombById.set(t.id, t)
+    }
   }
-  return out
+  return [...byId.values()].filter((d) => {
+    const t = tombById.get(d.id)
+    return !(t && dossierTime(d) <= Date.parse(t.deletedAt))
+  })
 }
 
 function matchNumero(d, numero) {
