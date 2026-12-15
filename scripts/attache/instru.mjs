@@ -26,13 +26,53 @@ function fdate(s) {
   return Number.isFinite(d.getTime()) ? d.toLocaleDateString('fr-FR') : String(s).slice(0, 10)
 }
 
-/** Tous les coffres `instructions-<user>` du TJ confié. */
-function listInstructionVaultNames() {
-  const dir = tjDataDir(attacheTj(), 'vaults')
-  if (!fs.existsSync(dir)) return []
-  return fs.readdirSync(dir)
-    .filter((f) => f.startsWith('instructions-') && f.endsWith('.json'))
-    .map((f) => f.slice(0, -'.json'.length))
+/** Normalisation des usernames, identique à l'app (InstructionSyncService.sanitizeUser). */
+function sanitizeUser(u) {
+  return String(u || '').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 64)
+}
+
+/** Clé du coffre de groupe, identique à l'app (InstructionSyncService.sharedGroupKey). */
+function sharedGroupKey(members) {
+  const uniq = Array.from(new Set(members.map(sanitizeUser))).filter(Boolean).sort()
+  return `shared__${uniq.join('__')}`.slice(0, 64)
+}
+
+function readInstructionVault(keys, name) {
+  if (!fs.existsSync(tjDataDir(attacheTj(), 'vaults', `${name}.json`))) return null
+  const env = readVault(attacheTj(), name)
+  if (!env) return null
+  try { return decryptJson(keys.global, env) } catch { return null }
+}
+
+/**
+ * Coffres `instructions-*` que voit le magistrat qui a remis les clés
+ * (`keys.grantedBy`, son identifiant de compte) — exactement ceux que fusionne
+ * son app (InstructionSyncService.performSync) : son coffre personnel, celui
+ * de chaque partenaire RÉCIPROQUE (chacun cite l'autre dans `shareWith`) et le
+ * coffre de groupe. Les cabinets des autres magistrats restent hors de portée.
+ * Rend [{ name, payload }] déchiffrés.
+ */
+export function instructionVaultsDuGroupe(keys) {
+  const me = sanitizeUser(keys?.grantedBy)
+  if (!me) return []
+  const mine = readInstructionVault(keys, `instructions-${me}`)
+  if (!mine) return []
+  const out = [{ name: `instructions-${me}`, payload: mine }]
+  const reciprocal = []
+  for (const p of new Set((mine.shareWith || []).map(sanitizeUser))) {
+    if (!p || p === me) continue
+    const pf = readInstructionVault(keys, `instructions-${p}`)
+    if (pf && Array.isArray(pf.shareWith) && pf.shareWith.map(sanitizeUser).includes(me)) {
+      reciprocal.push(p)
+      out.push({ name: `instructions-${p}`, payload: pf })
+    }
+  }
+  if (reciprocal.length) {
+    const name = `instructions-${sharedGroupKey([me, ...reciprocal])}`
+    const shared = readInstructionVault(keys, name)
+    if (shared) out.push({ name, payload: shared })
+  }
+  return out
 }
 
 function dossierTime(d) {
@@ -40,7 +80,7 @@ function dossierTime(d) {
 }
 
 /**
- * Dossiers de tous les cabinets lisibles, avec leur propriétaire.
+ * Dossiers du magistrat et de son groupe de partage, avec leur propriétaire.
  *
  * Un même dossier figure dans plusieurs coffres (coffre personnel de chaque
  * magistrat du groupe + coffre de groupe `shared__…`). Fusion IDENTIQUE à
@@ -52,11 +92,7 @@ function dossierTime(d) {
 function loadAllDossiers(keys) {
   const byId = new Map()
   const tombById = new Map()
-  for (const name of listInstructionVaultNames()) {
-    const env = readVault(attacheTj(), name)
-    if (!env) continue
-    let payload
-    try { payload = decryptJson(keys.global, env) } catch { continue }
+  for (const { name, payload } of instructionVaultsDuGroupe(keys)) {
     const proprietaire = name.slice('instructions-'.length)
     for (const d of payload?.dossiers || []) {
       if (!d || typeof d.id !== 'number') continue
@@ -95,7 +131,7 @@ function detentionResume(mex) {
 }
 
 /**
- * Dossiers d'instruction BRUTS (tous coffres) — pour les agrégats statistiques
+ * Dossiers d'instruction BRUTS (coffres du magistrat et de son groupe) — pour les agrégats statistiques
  * de l'onglet « Statistiques instruction » (lib/stats/instructionCore.mjs).
  */
 export function allInstructionDossiers(keys) {

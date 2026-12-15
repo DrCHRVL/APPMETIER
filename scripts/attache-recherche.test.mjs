@@ -32,7 +32,7 @@ const { grantKeyring, loadKeyring } = await import(`${REPO}/scripts/attache/keyr
 
 const keyGlobal = crypto.randomBytes(32)
 const keyCtx = crypto.randomBytes(32)
-grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'Audran CHEVALIER')
+grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'audran')
 const keys = loadKeyring()
 
 const EN_COURS = '500/100/2026 - STUP'

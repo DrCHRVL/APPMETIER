@@ -31,7 +31,7 @@ const { encryptJson, decryptJson } = await import(`${REPO}/scripts/attache/crypt
 const { grantKeyring } = await import(`${REPO}/scripts/attache/keyring.mjs`)
 
 const keyGlobal = crypto.randomBytes(32)
-grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': crypto.randomBytes(32).toString('base64') }, 'Audran CHEVALIER')
+grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': crypto.randomBytes(32).toString('base64') }, 'audran')
 
 const DOSSIER = {
   id: 42, numeroInstruction: 'JIRS AC 26/01', numeroParquet: '85103/843/2026', cabinetId: 'cab-1',
@@ -46,7 +46,8 @@ const AUTRE = { ...DOSSIER, id: 43, numeroInstruction: 'JIRS AC 26/02', numeroPa
 const ecrire = (name, payload) => fs.writeFileSync(path.join(VAULTS, `${name}.json`), JSON.stringify(encryptJson(keyGlobal, payload)))
 const lire = (name) => decryptJson(keyGlobal, JSON.parse(fs.readFileSync(path.join(VAULTS, `${name}.json`), 'utf8')))
 ecrire('instructions-audran', { version: 3, dossiers: [DOSSIER, AUTRE], deletedIds: [], shareWith: ['collegue'] })
-ecrire('instructions-groupe', { version: 5, dossiers: [DOSSIER], deletedIds: [] })
+ecrire('instructions-collegue', { version: 1, dossiers: [], deletedIds: [], shareWith: ['audran'] })
+ecrire('instructions-shared__audran__collegue', { version: 5, dossiers: [DOSSIER], deletedIds: [] })
 
 const child = spawn('node', [path.join(REPO, 'scripts/attache-mcp.mjs')], {
   env: { ...process.env, SIRAL_ATTACHE_RUN: 'chat' },
@@ -95,7 +96,7 @@ attendu('outils instruction exposés', ['instru_modifier_dossier', 'instru_eleme
 let r = await call('instru_modifier_dossier', { numero: '85103/843/2026', cotesAjouter: 5, etatReglement: '175_recu', notesActesJIAjouter: 'Relancer l\'expertise ADN' })
 attendu('modifier dossier : ok', !r.err && r.json.cotes === 15, r.text.slice(0, 200))
 let perso = lire('instructions-audran').dossiers.find((d) => d.id === 42)
-let groupe = lire('instructions-groupe').dossiers.find((d) => d.id === 42)
+let groupe = lire('instructions-shared__audran__collegue').dossiers.find((d) => d.id === 42)
 attendu('cotes 15 et 175 reçu dans le coffre personnel', perso.cotesTomes === 15 && perso.etatReglement === '175_recu')
 attendu('coffre de groupe mis à jour aussi', groupe.cotesTomes === 15)
 attendu('dateMiseAJour bumpée (fusion client)', perso.dateMiseAJour > DOSSIER.dateMiseAJour)
@@ -149,7 +150,7 @@ r = await call('instru_mis_en_examen', { numero: 'JIRS AC 26/01', operation: 'aj
 attendu('MEX en doublon refusé', r.err)
 
 perso = lire('instructions-audran').dossiers.find((d) => d.id === 42)
-groupe = lire('instructions-groupe').dossiers.find((d) => d.id === 42)
+groupe = lire('instructions-shared__audran__collegue').dossiers.find((d) => d.id === 42)
 attendu('suspect retiré, 2 MEX', perso.suspects.length === 0 && perso.misEnExamen.length === 2)
 attendu('coffres personnel et groupe identiques', JSON.stringify(perso) === JSON.stringify(groupe))
 
