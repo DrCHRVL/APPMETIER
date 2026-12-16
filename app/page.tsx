@@ -2416,6 +2416,18 @@ return (
                 console.error('Erreur lors de la validation de la prolongation:', error);
               }
             }}
+            onRetirer={() => {
+              if (!selectedActe || !selectedActe.enqueteId) return;
+              const enquete = enquetes.find(e => e.id === selectedActe.enqueteId);
+              if (!enquete) return;
+              const key = selectedActe.type === 'acte' ? 'actes' : selectedActe.type === 'ecoute' ? 'ecoutes' : 'geolocalisations';
+              handleUpdateEnquete(enquete.id, {
+                [key]: (enquete[key] as Array<{ id: number; dateFin?: string }> | undefined)?.map(a =>
+                  a.id === selectedActe.id ? { ...a, ...ActeUtils.cancelPendingProlongation(a) } : a
+                )
+              });
+              setSelectedActe(null);
+            }}
             originalStartDate={
               (selectedActe && selectedActe.enqueteId && enquetes.find(e => e.id === selectedActe.enqueteId)?.[
                 selectedActe.type === 'acte' ? 'actes' :

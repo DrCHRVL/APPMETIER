@@ -314,6 +314,22 @@ export const ActeUtils = {
   }
 },
 
+  /**
+   * Retire une demande de prolongation restée en attente (refus ou non-lieu à
+   * prolongation du JLD, demande transmise hors délai…). L'acte reprend son état
+   * d'avant la demande, sans prolongation : « terminé » si sa date de fin est
+   * dépassée, sinon « en cours ». Les marqueurs de demande sont effacés.
+   */
+  cancelPendingProlongation: (
+    acte: { dateFin?: string },
+    now: Date = new Date()
+  ): { statut: ActeStatus; prolongationRequestedAt: undefined; prolongationData: undefined; prolongationRequest: undefined } => ({
+    statut: acte.dateFin && new Date(acte.dateFin) < now ? 'termine' : 'en_cours',
+    prolongationRequestedAt: undefined,
+    prolongationData: undefined,
+    prolongationRequest: undefined,
+  }),
+
   setPendingProlongation: (
     acte: Acte,
     prolongationDate: string,

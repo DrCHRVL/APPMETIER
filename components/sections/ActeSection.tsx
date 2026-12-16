@@ -214,6 +214,14 @@ export const ActeSection = React.memo(({ enquete, onUpdate, isEditing }: ActeSec
     scheduleTimeout(() => setProlongationActeId(null), 500);
   };
 
+  const handleRetirerProlongation = () => {
+    if (!onUpdate || !enquete || !validationActeId || !enquete.actes) return;
+    const updated = enquete.actes.map(a =>
+      a.id === validationActeId ? { ...a, ...ActeUtils.cancelPendingProlongation(a) } : a
+    );
+    onUpdate(enquete.id, { actes: updated });
+  };
+
   const handleValidateProlongation = (date: string, duration: string, dureeUnit?: 'jours' | 'mois') => {
     if (!onUpdate || !enquete || !validationActeId) return;
 
@@ -755,6 +763,7 @@ export const ActeSection = React.memo(({ enquete, onUpdate, isEditing }: ActeSec
             isOpen={!!validationActeId}
             onClose={() => setValidationActeId(null)}
             onValidate={handleValidateProlongation}
+            onRetirer={handleRetirerProlongation}
             originalStartDate={acteToValidate?.dateDebut}
             originalDuration={acteToValidate?.duree}
             originalDureeUnit={acteToValidate?.dureeUnit || 'jours'}
