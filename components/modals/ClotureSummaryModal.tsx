@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Enquete } from '@/types/interfaces';
 import { Copy, Check, Pencil, RotateCcw, FileDown } from 'lucide-react';
-import { SiralBridge } from '@/utils/siralBridge';
+import { userPreferencesSyncService } from '@/utils/dataSync/UserPreferencesSyncService';
 import { copyPlainToClipboard, downloadAsDocx } from '@/utils/richTextExport';
 import { APP_CONFIG } from '@/config/constants';
 import {
@@ -78,7 +78,7 @@ export const ClotureSummaryModal = ({ isOpen, onClose, enquete }: ClotureSummary
   // Charger la trame sauvegardée à l'ouverture du modal (fusion rétro-compatible)
   useEffect(() => {
     if (isOpen) {
-      SiralBridge.getData<Partial<ClotureTemplate>>(
+      userPreferencesSyncService.getReglage<Partial<ClotureTemplate>>(
         APP_CONFIG.STORAGE_KEYS.CLOTURE_TEMPLATE,
         defaultClotureTemplate(),
       ).then((saved) => {
@@ -137,7 +137,7 @@ export const ClotureSummaryModal = ({ isOpen, onClose, enquete }: ClotureSummary
 
   const handleSaveTemplate = useCallback(async () => {
     if (!editingTemplate) return;
-    await SiralBridge.setData(APP_CONFIG.STORAGE_KEYS.CLOTURE_TEMPLATE, editingTemplate);
+    await userPreferencesSyncService.setReglage(APP_CONFIG.STORAGE_KEYS.CLOTURE_TEMPLATE, editingTemplate);
     setTemplate(editingTemplate);
     setEditingTemplate(null);
     setEditingSnapshot(null);

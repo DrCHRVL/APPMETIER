@@ -334,6 +334,13 @@ export interface UserPreferencesFile extends GlobalSyncMetadata {
     urls?: AgendaUrls;
     display?: AgendaDisplaySettings;
   };
+  /**
+   * Réglages personnels autrefois propres à chaque poste (tâches générales,
+   * trames de clôture et de SAS, récapitulatif hebdomadaire…), par clé.
+   * Synchronisés avec le reste des préférences : retrouvés sur tous les
+   * appareils de l'utilisateur.
+   */
+  reglages?: Record<string, unknown>;
 }
 
 /**

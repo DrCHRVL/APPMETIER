@@ -56,6 +56,13 @@ function empty(username: string): UserPreferencesFile {
   };
 }
 
+/** `synced` complété des éléments de `legacy` absents (listes à `id`) ; sinon `synced`. */
+function unionById(synced: unknown, legacy: unknown): unknown {
+  if (!Array.isArray(synced) || !Array.isArray(legacy)) return synced;
+  const ids = new Set(synced.map(x => (x as { id?: unknown })?.id));
+  return [...synced, ...legacy.filter(x => !ids.has((x as { id?: unknown })?.id))];
+}
+
 /** Contenu des préférences, hors métadonnées d'envoi. */
 type Prefs = Omit<UserPreferencesFile, typeof METADATA_FIELDS[number]>;
 
@@ -542,6 +549,49 @@ export class UserPreferencesSyncService {
     emitSyncCompleted('userPreferences');
     this.schedulePush();
     return true;
+  }
+
+  // ─── Réglages personnels (par clé) ───────────────────────────────────────
+
+  /**
+   * Réglage personnel synchronisé. Au premier accès sur un poste, l'ancienne
+   * valeur locale (même clé, stockée sur le seul poste) est versée dans les
+   * préférences ; une liste d'éléments à `id` est réunie à celle déjà
+   * synchronisée depuis un autre poste.
+   */
+  async getReglage<T>(key: string, fallback: T): Promise<T> {
+    if (!this.currentUsername) return SiralBridge.getData<T>(key, fallback);
+    const migratedKey = `${key}__synchronise`;
+    if (!(await SiralBridge.getData<boolean>(migratedKey, false))) {
+      const legacy = await SiralBridge.getData<T | null>(key, null);
+      if (!SiralBridge.didReadFail(key)) {
+        if (legacy !== null) {
+          await this.sync().catch(() => { /* hors ligne : fusion au prochain cycle */ });
+          const synced = (await readLocal(this.currentUsername))?.reglages;
+          const has = !!synced && Object.prototype.hasOwnProperty.call(synced, key);
+          await this.setReglage(key, has ? unionById(synced![key], legacy) : legacy);
+        }
+        await SiralBridge.setData(migratedKey, true);
+      }
+    }
+    const prefs = await this.getPreferences();
+    const r = prefs?.reglages;
+    return r && Object.prototype.hasOwnProperty.call(r, key) ? (r[key] as T) : fallback;
+  }
+
+  async setReglage<T>(key: string, value: T): Promise<void> {
+    if (!this.currentUsername) { await SiralBridge.setData(key, value); return; }
+    const user = await getCurrentUserInfo();
+    const current = (await readLocal(this.currentUsername)) || empty(this.currentUsername);
+    const next: UserPreferencesFile = {
+      ...current,
+      ...buildMetadata(current.version || 0, user),
+      windowsUsername: this.currentUsername,
+      reglages: { ...(current.reglages || {}), [key]: value },
+    };
+    await writeLocal(this.currentUsername, next);
+    emitSyncCompleted('userPreferences');
+    this.schedulePush();
   }
 
   async sync(): Promise<void> {

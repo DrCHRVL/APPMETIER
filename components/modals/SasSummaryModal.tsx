@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Enquete } from '@/types/interfaces';
 import { Copy, Check, Pencil, RotateCcw, FileDown } from 'lucide-react';
-import { SiralBridge } from '@/utils/siralBridge';
+import { userPreferencesSyncService } from '@/utils/dataSync/UserPreferencesSyncService';
 import { copyPlainToClipboard, downloadAsDocx } from '@/utils/richTextExport';
 import { APP_CONFIG } from '@/config/constants';
 import { useInfractionNatinf } from '@/hooks/useInfractionNatinf';
@@ -94,7 +94,7 @@ export const SasSummaryModal = ({ isOpen, onClose, enquete }: SasSummaryModalPro
   // Charger la trame sauvegardée à l'ouverture du modal (fusion rétro-compatible)
   useEffect(() => {
     if (isOpen) {
-      SiralBridge.getData<Partial<SasTemplate>>(
+      userPreferencesSyncService.getReglage<Partial<SasTemplate>>(
         APP_CONFIG.STORAGE_KEYS.SAS_TEMPLATE,
         defaultSasTemplate(),
       ).then((saved) => {
@@ -173,7 +173,7 @@ export const SasSummaryModal = ({ isOpen, onClose, enquete }: SasSummaryModalPro
 
   const handleSaveTemplate = useCallback(async () => {
     if (!editingTemplate) return;
-    await SiralBridge.setData(APP_CONFIG.STORAGE_KEYS.SAS_TEMPLATE, editingTemplate);
+    await userPreferencesSyncService.setReglage(APP_CONFIG.STORAGE_KEYS.SAS_TEMPLATE, editingTemplate);
     setTemplate(editingTemplate);
     setEditingTemplate(null);
     setEditingSnapshot(null);

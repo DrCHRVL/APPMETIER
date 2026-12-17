@@ -1,11 +1,15 @@
 // utils/instructionConfigManager.ts
 //
-// Gestion de la configuration du module Instruction (cabinets configurables).
-// Stockage via SiralBridge sous la clé `instructionConfig`.
+// Gestion de la configuration du module Instruction (cabinets configurables,
+// types d'événement et catégories d'expertise personnalisés).
+//
+// PARTAGÉE PAR TOUTE L'ÉQUIPE : coffre serveur `instruction-config`, synchronisé
+// par le moteur (cf. utils/dataSync/engine/sharedConfig.ts). Le serveur fait
+// foi ; la clé locale `instructionConfig` n'est que la copie de secours.
 
-import { SiralBridge } from './siralBridge';
 import { APP_CONFIG } from '@/config/constants';
 import { DEFAULT_CABINETS } from '@/config/instructionConfig';
+import { sharedConfig } from './dataSync/engine/sharedConfig';
 import type {
   Cabinet,
   InstructionModuleConfig,
@@ -31,44 +35,60 @@ export const cabinetSlug = (label: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
 
+/** Config valide à partir d'un blob éventuellement partiel. */
+const normalize = (raw: Partial<InstructionModuleConfig> | null): InstructionModuleConfig => {
+  const base = { ...buildDefaultConfig(), ...(raw || {}) };
+  if (!Array.isArray(base.cabinets) || base.cabinets.length === 0) base.cabinets = DEFAULT_CABINETS;
+  return base;
+};
+
+/** Ajoute à `server` les éléments de `local` absents (même id). */
+const union = <T extends { id: string }>(server: T[] = [], local: T[] = []): T[] => {
+  const ids = new Set(server.map(x => x.id));
+  return [...server, ...local.filter(x => !ids.has(x.id))];
+};
+
+const shared = sharedConfig<InstructionModuleConfig>({
+  id: 'instruction-config',
+  label: 'Configuration instruction',
+  vault: 'instruction-config',
+  key: CONFIG_KEY,
+  normalize,
+  // Cette config n'était autrefois stockée que sur chaque poste : au premier
+  // passage, on garde la config de l'équipe et on y ajoute ce que ce poste
+  // avait créé de son côté.
+  bootstrap: (local, server) => ({
+    ...server,
+    cabinets: union(server.cabinets, local.cabinets),
+    customEvenementTypes: union(server.customEvenementTypes, local.customEvenementTypes),
+    customCategoriesExpertise: union(server.customCategoriesExpertise, local.customCategoriesExpertise),
+  }),
+});
+
 class InstructionConfigManagerService {
-  private cache: InstructionModuleConfig | null = null;
-
-  /** Charge la config (avec cache + initialisation au besoin) */
-  async load(): Promise<InstructionModuleConfig> {
-    if (this.cache) return this.cache;
-
-    const stored = await SiralBridge.getData<InstructionModuleConfig | null>(
-      CONFIG_KEY,
-      null,
-    );
-
-    if (!stored || !Array.isArray(stored.cabinets) || stored.cabinets.length === 0) {
-      const fresh = buildDefaultConfig();
-      await this.save(fresh);
-      this.cache = fresh;
-      return fresh;
-    }
-
-    this.cache = stored;
-    return stored;
+  /** Charge la config (copie locale, ou celle de l'équipe au premier démarrage) */
+  load(): Promise<InstructionModuleConfig> {
+    return shared.load();
   }
 
-  /** Sauvegarde et invalide le cache */
-  async save(config: InstructionModuleConfig): Promise<boolean> {
-    const next: InstructionModuleConfig = {
-      ...config,
-      updatedAt: new Date().toISOString(),
-    };
-    const ok = await SiralBridge.setData(CONFIG_KEY, next);
-    if (ok) this.cache = next;
-    return ok;
+  /** Base fiable pour une modification (refus si la copie locale est illisible) */
+  private loadForWrite(): Promise<InstructionModuleConfig> {
+    return shared.loadForWrite();
   }
 
-  /** Force le rechargement depuis le storage */
-  async refresh(): Promise<InstructionModuleConfig> {
-    this.cache = null;
-    return this.load();
+  /** Sauvegarde locale puis transmission au serveur */
+  save(config: InstructionModuleConfig): Promise<boolean> {
+    return shared.save(config);
+  }
+
+  /** Force le rechargement */
+  refresh(): Promise<InstructionModuleConfig> {
+    return shared.refresh();
+  }
+
+  /** Notifié à chaque changement (local ou venu du serveur) */
+  subscribe(cb: (config: InstructionModuleConfig) => void): () => void {
+    return shared.subscribe(cb);
   }
 
   /** Liste les cabinets activés (triés par order) */
@@ -93,7 +113,7 @@ class InstructionConfigManagerService {
 
   /** Ajoute un cabinet (id auto si vide) */
   async addCabinet(input: Omit<Cabinet, 'order'> & { order?: number }): Promise<{ ok: boolean; reason?: string }> {
-    const config = await this.load();
+    const config = await this.loadForWrite();
     const id = input.id?.trim() || cabinetSlug(input.label);
     if (!id) return { ok: false, reason: 'ID invalide' };
     if (!input.label.trim()) return { ok: false, reason: 'Libellé requis' };
@@ -121,7 +141,7 @@ class InstructionConfigManagerService {
 
   /** Met à jour un cabinet */
   async updateCabinet(id: string, updates: Partial<Omit<Cabinet, 'id'>>): Promise<boolean> {
-    const config = await this.load();
+    const config = await this.loadForWrite();
     const idx = config.cabinets.findIndex(c => c.id === id);
     if (idx === -1) return false;
     const next: InstructionModuleConfig = {
@@ -139,7 +159,7 @@ class InstructionConfigManagerService {
    * `cabinetId` deviendra orphelin. À l'UI de proposer une réaffectation.
    */
   async removeCabinet(id: string): Promise<{ ok: boolean; reason?: string }> {
-    const config = await this.load();
+    const config = await this.loadForWrite();
     const remaining = config.cabinets.filter(c => c.id !== id);
     if (remaining.filter(c => c.enabled !== false).length === 0) {
       return { ok: false, reason: 'Impossible de supprimer le dernier cabinet actif' };
@@ -164,7 +184,7 @@ class InstructionConfigManagerService {
     const id = input.id?.trim() || cabinetSlug(input.label);
     if (!id) return { ok: false, reason: 'ID invalide' };
     if (!input.label.trim()) return { ok: false, reason: 'Libellé requis' };
-    const config = await this.load();
+    const config = await this.loadForWrite();
     const existing = config.customEvenementTypes || [];
     if (existing.some(c => c.id === id)) {
       return { ok: false, reason: 'Un type avec cet ID existe déjà' };
@@ -180,7 +200,7 @@ class InstructionConfigManagerService {
   }
 
   async removeCustomEvenementType(id: string): Promise<boolean> {
-    const config = await this.load();
+    const config = await this.loadForWrite();
     const next: InstructionModuleConfig = {
       ...config,
       customEvenementTypes: (config.customEvenementTypes || []).filter(c => c.id !== id),
@@ -192,7 +212,7 @@ class InstructionConfigManagerService {
     id: string,
     updates: Partial<Omit<CustomEvenementType, 'id'>>,
   ): Promise<boolean> {
-    const config = await this.load();
+    const config = await this.loadForWrite();
     const list = config.customEvenementTypes || [];
     if (!list.some(c => c.id === id)) return false;
     const next: InstructionModuleConfig = {
@@ -217,7 +237,7 @@ class InstructionConfigManagerService {
     const id = input.id?.trim() || cabinetSlug(input.label);
     if (!id) return { ok: false, reason: 'ID invalide' };
     if (!input.label.trim()) return { ok: false, reason: 'Libellé requis' };
-    const config = await this.load();
+    const config = await this.loadForWrite();
     const existing = config.customCategoriesExpertise || [];
     if (existing.some(c => c.id === id)) {
       return { ok: false, reason: 'Une catégorie avec cet ID existe déjà' };
@@ -233,7 +253,7 @@ class InstructionConfigManagerService {
   }
 
   async removeCustomCategorieExpertise(id: string): Promise<boolean> {
-    const config = await this.load();
+    const config = await this.loadForWrite();
     const next: InstructionModuleConfig = {
       ...config,
       customCategoriesExpertise: (config.customCategoriesExpertise || []).filter(c => c.id !== id),
@@ -243,7 +263,7 @@ class InstructionConfigManagerService {
 
   /** Active / désactive un cabinet */
   async toggleCabinet(id: string, enabled: boolean): Promise<{ ok: boolean; reason?: string }> {
-    const config = await this.load();
+    const config = await this.loadForWrite();
     if (!enabled) {
       const otherActives = config.cabinets.filter(c => c.id !== id && c.enabled !== false);
       if (otherActives.length === 0) {

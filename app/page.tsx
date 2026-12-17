@@ -35,6 +35,8 @@ import { useIaVisibiliteStore } from '@/stores/useIaVisibiliteStore';
 import type { EnquetePreliminaireOption } from '@/components/instruction/LierEnquetePreliminaireModal';
 import { UserProvider, useUser } from '@/contexts/UserContext';
 import { useUserPreferences } from '@/hooks/useUserPreferences';
+import { useReglagePersonnel } from '@/hooks/useReglagePersonnel';
+import { userPreferencesSyncService } from '@/utils/dataSync/UserPreferencesSyncService';
 import { ProlongationModal } from '@/components/modals/ProlongationModal';
 import { PoseActeModal } from '@/components/modals/PoseActeModal';
 import { ProlongationValidationModal } from '@/components/modals/ProlongationValidationModal';
@@ -277,7 +279,8 @@ function AppContent() {
   const [isSaving, setIsSaving] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [pendingAction, setPendingAction] = useState<() => void>(() => {});
-  const [globalTodos, setGlobalTodos] = useState<ToDoItem[]>([]);
+  // Tâches générales : réglage personnel synchronisé (tous les appareils).
+  const [globalTodos, setGlobalTodos] = useReglagePersonnel<ToDoItem[]>('global_todos', []);
   const { showToast } = useToast();
 
   // Popup de récapitulatif hebdomadaire
@@ -546,22 +549,22 @@ function AppContent() {
   // Modification locale écartée parce qu'un collègue avait modifié la même
   // valeur entre-temps (le serveur fait foi) : on le signale. La valeur
   // écartée reste consignée dans le journal local `sync_conflicts_log`.
+  // Écriture refusée puis réussie après fusion (409) : simple information.
   useEffect(() => {
     syncEngine.onConflicts((label, conflicts) => {
       showToast(
-        `[${label}] ${conflicts.length} modification(s) locale(s) remplacée(s) par une version plus récente du serveur`,
+        `[${label}] Un collègue a modifié la même information au même moment : sa version, déjà enregistrée sur le serveur, a été retenue (${conflicts.length} valeur(s) de ce poste écartée(s)). Vérifiez si besoin.`,
         'warning',
       );
     });
-    return () => syncEngine.onConflicts(null);
-  }, [showToast]);
-
-  // Chargement des todos généraux au démarrage
-  useEffect(() => {
-    SiralBridge.getData<ToDoItem[]>('global_todos', []).then(todos => {
-      setGlobalTodos(todos || []);
+    syncEngine.onMerged(label => {
+      showToast(
+        `[${label}] Un collègue a enregistré au même moment : ses modifications et les vôtres ont été réunies, rien n'a été écrasé.`,
+        'info',
+      );
     });
-  }, []);
+    return () => { syncEngine.onConflicts(null); syncEngine.onMerged(null); };
+  }, [showToast]);
 
   // Drapeau de visibilité des fonctionnalités IA : lu au serveur (il vaut pour
   // tous les appareils du magistrat), une fois la session ouverte.
@@ -680,8 +683,7 @@ function AppContent() {
 
   const handleGlobalTodosChange = useCallback((todos: ToDoItem[]) => {
     setGlobalTodos(todos);
-    SiralBridge.setData('global_todos', todos);
-  }, []);
+  }, [setGlobalTodos]);
 
   // Popup récapitulatif hebdomadaire : vérifié au démarrage, une fois que
   // les contentieux accessibles et les abonnements utilisateur sont chargés.
@@ -698,7 +700,7 @@ function AppContent() {
 
     const checkWeeklyPopup = async () => {
       try {
-        const cfg = await SiralBridge.getData<WeeklyPopupConfig>('weekly_popup_config', {
+        const cfg = await userPreferencesSyncService.getReglage<WeeklyPopupConfig>('weekly_popup_config', {
           enabled: false, dayOfWeek: 1, hour: 9
         });
         if (!cfg.enabled) return;
@@ -710,7 +712,7 @@ function AppContent() {
 
         const isRightDay = cfg.dayOfWeek === 7 || now.getDay() === cfg.dayOfWeek;
         if (isRightDay && now.getHours() >= cfg.hour) {
-          await SiralBridge.setData('weekly_popup_config', { ...cfg, lastShownDate: todayStr });
+          await userPreferencesSyncService.setReglage('weekly_popup_config', { ...cfg, lastShownDate: todayStr });
           await buildWeeklyBuckets();
           setShowWeeklyPopup(true);
           weeklyCheckDoneRef.current = true;
@@ -1443,12 +1445,8 @@ function AppContent() {
     showToast('Autorisation validée', 'success');
   }, [handleUpdateEnquete, showToast]);
   const handleCreateGlobalTodo = useCallback((todo: ToDoItem) => {
-    setGlobalTodos(prev => {
-      const updated = [...prev, todo];
-      SiralBridge.setData('global_todos', updated);
-      return updated;
-    });
-  }, []);
+    setGlobalTodos(prev => [...prev, todo]);
+  }, [setGlobalTodos]);
 
   // Flags conditionnels stables
   const showOverboardPin = hasOverboard();

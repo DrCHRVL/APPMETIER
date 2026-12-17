@@ -145,6 +145,7 @@ class SyncEngine {
   private periodic: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<(s: EngineStatus) => void>();
   private conflictListener: ((label: string, conflicts: Merge3Conflict[]) => void) | null = null;
+  private mergedListener: ((label: string) => void) | null = null;
   private wired = false;
 
   // ── Enregistrement ──
@@ -286,6 +287,14 @@ class SyncEngine {
     this.conflictListener = fn;
   }
 
+  /**
+   * Écriture refusée (409) parce qu'un collègue venait d'enregistrer, puis
+   * réussie après relecture et fusion, sans valeur écartée.
+   */
+  onMerged(fn: ((label: string) => void) | null): void {
+    this.mergedListener = fn;
+  }
+
   /** Oublie la base d'un canal (ex. restauration : on repart de la version serveur). */
   async resetBase(id: string): Promise<void> {
     const vault = this.channels.get(id)?.vault();
@@ -357,6 +366,9 @@ class SyncEngine {
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const outcome = await this.cycle(spec, vault);
         if (outcome) {
+          if (attempt > 0 && outcome.status === 'ok' && outcome.pushed && !outcome.conflicts) {
+            this.mergedListener?.(spec.label);
+          }
           st.lastError = null;
           st.lastSyncedAt = new Date().toISOString();
           this.freshThisSession.add(spec.id);

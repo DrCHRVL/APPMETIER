@@ -29,7 +29,13 @@ export const useInstructionCustomTypes = () => {
     }
   }, []);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    refresh();
+    return InstructionConfigManager.subscribe(c => {
+      setEvenementTypes(c.customEvenementTypes || []);
+      setCategoriesExpertise(c.customCategoriesExpertise || []);
+    });
+  }, [refresh]);
 
   const addEvenementType = useCallback(async (input: CustomEvenementType) => {
     const r = await InstructionConfigManager.addCustomEvenementType(input);

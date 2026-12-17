@@ -2,12 +2,26 @@
  * SIRAL — test de bout en bout de l'édition web.
  * Lance le serveur standalone, simule une passkey (authenticator virtuel CDP),
  * déroule : enrôlement → création du coffre → app chargée → écriture de
- * données → vérification du chiffrement côté serveur → rechargement.
+ * données → vérification du chiffrement côté serveur → moteur de
+ * synchronisation (le serveur fait foi) → rechargement et déverrouillage.
+ *
+ * Prérequis : `npm run build`, puis copier `.next/static` dans
+ * `.next/standalone/.next/static` et `public` dans `.next/standalone/public`.
  *
  * NODE_PATH=/tmp/node_modules node scripts/e2e-web.test.js
+ * (playwright-core + @sparticuz/chromium ; à défaut, le paquet `playwright`.)
  */
-const { chromium } = require('playwright-core')
-const sparticuz = require('@sparticuz/chromium').default
+const { chromium, launchOptions } = (() => {
+  try {
+    const sparticuz = require('@sparticuz/chromium').default
+    return {
+      chromium: require('playwright-core').chromium,
+      launchOptions: async () => ({ executablePath: await sparticuz.executablePath(), args: sparticuz.args, headless: true }),
+    }
+  } catch {
+    return { chromium: require('playwright').chromium, launchOptions: async () => ({ headless: true }) }
+  }
+})()
 const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
@@ -62,11 +76,7 @@ async function main() {
   }, 30000, 'démarrage serveur')
   check('Serveur standalone démarré', true)
 
-  const browser = await chromium.launch({
-    executablePath: await sparticuz.executablePath(),
-    args: sparticuz.args,
-    headless: true,
-  })
+  const browser = await chromium.launch(await launchOptions())
 
   try {
     const context = await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 } })
@@ -95,8 +105,7 @@ async function main() {
     await page.click('text=Premier accès')
     await page.fill('input[placeholder*="Identifiant"]', 'a.chevalier')
     await page.fill('input[placeholder*="Nom affiché"]', 'A. Chevalier')
-    await page.fill('input[placeholder*="Tribunal"]', 'TJ Test')
-    await page.fill('input[placeholder*="enrôlement"]', 'CODE-TEST-2026')
+    await page.fill('input[placeholder*="Code d\'accès"]', 'CODE-TEST-2026')
     await page.fill('input[placeholder*="Mot de passe"]', 'motdepasse-admin-2026')
     await page.screenshot({ path: SHOTS + '/02-register.png' })
     await page.click('text=Créer mon compte')
@@ -195,14 +204,79 @@ async function main() {
     check('Journal d\'audit chiffré écrit et relu', misc.audit)
     check('Sonde réseau opérationnelle', misc.net, 'état healthy')
 
-    // ── 8. Rechargement : clé mémorisée, pas de nouvelle saisie ──
+    // ── 7b. Moteur de synchronisation (le serveur fait foi) ──
+    check('Aucune erreur JavaScript avant les tests de synchro', pageErrors.length === 0, pageErrors[0])
+    const bases = await page.evaluate(() => new Promise((ok) => {
+      const r = indexedDB.open('siral-local')
+      r.onsuccess = () => {
+        const db = r.result
+        if (!db.objectStoreNames.contains('syncbase')) return ok({ store: false })
+        const tx = db.transaction('syncbase').objectStore('syncbase').getAllKeys()
+        tx.onsuccess = () => ok({ store: true, keys: tx.result })
+      }
+      r.onerror = () => ok({ store: false })
+    }))
+    check('Moteur : bases de synchro enregistrées (IndexedDB syncbase)', bases.store && bases.keys.length > 0, JSON.stringify(bases.keys))
+    // Un « collègue » ajoute une enquête directement sur le serveur.
+    const injected = await page.evaluate(async () => {
+      const b = window.siralBridge
+      const cur = await b.sync_vaultGet('ctx-crimorg', null)
+      const p = JSON.parse(JSON.stringify(cur.payload))
+      p.data.enquetes = [...(p.data.enquetes || []), { id: 424242, numero: '26/4242', nom: 'OP COLLEGUE', dateMiseAJour: new Date().toISOString() }]
+      const put = await b.sync_vaultPut('ctx-crimorg', p, cur.token)
+      // Écriture sur une version périmée : refusée (409), rien n'est écrasé.
+      const stale = await b.sync_vaultPut('ctx-crimorg', p, cur.token)
+      return { put: put.status, stale: stale.status }
+    })
+    check('Écriture « collègue » acceptée (écriture conditionnelle)', injected.put === 'ok', injected.put)
+    check('Écriture sur une version périmée refusée (409)', injected.stale === 'conflict', injected.stale)
+    // Retour au premier plan : un cycle de synchro ; la copie locale suit le serveur.
+    // (Les valeurs locales sont enveloppées { version, data } par SiralBridge.)
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    let pulledByEngine = false
+    try {
+      await waitFor(() => page.evaluate(async () => {
+        const l = (await window.siralBridge.getData('ctx_crimorg_enquetes', null))?.data
+        return Array.isArray(l) && l.some((e) => e.id === 424242)
+      }), 40000, 'pull moteur')
+      pulledByEngine = true
+    } catch {}
+    check('Moteur : la version serveur arrive dans la copie locale', pulledByEngine)
+    // Modification locale → transmise au serveur.
+    await page.evaluate(async () => {
+      const w = await window.siralBridge.getData('ctx_crimorg_enquetes', null)
+      await window.siralBridge.setData('ctx_crimorg_enquetes', { ...w, data: w.data.map((e) => e.id === 424242 ? { ...e, nom: 'OP MODIFIEE', dateMiseAJour: new Date().toISOString() } : e) })
+      // Écriture brute (hors SiralBridge) : comme depuis un autre onglet, on
+      // invalide le cache mémoire de l'application.
+      new BroadcastChannel('siral-data').postMessage({ key: 'ctx_crimorg_enquetes' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    let pushedByEngine = false
+    try {
+      await waitFor(() => page.evaluate(async () => {
+        const cur = await window.siralBridge.sync_vaultGet('ctx-crimorg', null)
+        return cur.payload.data.enquetes.some((e) => e.id === 424242 && e.nom === 'OP MODIFIEE')
+      }), 40000, 'push moteur')
+      pushedByEngine = true
+    } catch {}
+    check('Moteur : la modification locale est transmise au serveur', pushedByEngine)
+    check('Pas de bandeau « copie locale » en ligne', !(await page.evaluate(() => document.body.innerText.includes('Copie locale'))))
+    check('Aucune erreur JavaScript pendant la synchro', pageErrors.length === 0, pageErrors[0])
+
+    // ── 8. Rechargement : la phrase personnelle est redemandée ──
     await page.reload()
+    await page.waitForSelector('text=Déverrouillage de votre trousseau', { timeout: 30000 })
+    await page.fill('input[placeholder="Phrase personnelle"]', 'cheval correct pile batterie agrafe')
+    await page.click('text=Déverrouiller')
+    await page.waitForSelector('.siral-card', { state: 'detached', timeout: 30000 })
     await page.waitForFunction(() => !!window.__SIRAL_BRIDGE__, null, { timeout: 30000 })
     const persisted = await page.evaluate(async () => {
       const back = await window.siralBridge.getData('e2e_test_key', null)
-      return back && back.data && back.data.hello === 'monde'
+      const enq = (await window.siralBridge.getData('ctx_crimorg_enquetes', null))?.data
+      return !!(back && back.data && back.data.hello === 'monde')
+        && Array.isArray(enq) && enq.some((e) => e.id === 424242 && e.nom === 'OP MODIFIEE')
     })
-    check('Rechargement : déverrouillage automatique (clé mémorisée) + données locales intactes', persisted)
+    check('Rechargement : déverrouillage par la phrase personnelle + données locales intactes', persisted)
     await page.screenshot({ path: SHOTS + '/05-after-reload.png' })
     check('Aucune erreur JavaScript (hydratation propre)', pageErrors.length === 0, pageErrors[0])
 
@@ -234,14 +308,16 @@ async function main() {
       const inv = await window.siralBridge.e2ee_invite('j.martin', ['ctx-crimorg'])
       return { accounts, code: inv.code, scopes: inv.scopes }
     })
-    check('Admin : liste des comptes avec état des trousseaux',
-      inviteRes.accounts.some((a) => a.username === 'a.chevalier' && a.hasKeyring && a.tribunal === 'TJ Test'))
+    // L'administrateur général (premier compte) ne figure pas dans la liste
+    // des comptes du TJ : son accès ne relève pas des administrateurs locaux.
+    check('Admin : liste des comptes du TJ (sans l\'administrateur général)',
+      Array.isArray(inviteRes.accounts) && !inviteRes.accounts.some((a) => a.username === 'a.chevalier'))
     check('Invitation générée (code à usage unique, périmètre CRIM ORG)',
       /^[0-9A-Z]{5}(-[0-9A-Z]{5}){3}$/.test(inviteRes.code) && inviteRes.scopes.includes('global') && inviteRes.scopes.includes('ctx-crimorg') && !inviteRes.scopes.includes('ctx-ecofi'))
 
     // ── 9. Second utilisateur : enrôlement + invitation (nouveau navigateur = nouvel appareil) ──
     await context.close()
-    const browser2 = await chromium.launch({ executablePath: await sparticuz.executablePath(), args: sparticuz.args, headless: true })
+    const browser2 = await chromium.launch(await launchOptions())
     const ctx2 = await browser2.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 } })
     const page2 = await ctx2.newPage()
     const cdp2 = await ctx2.newCDPSession(page2)
@@ -253,8 +329,7 @@ async function main() {
     await page2.waitForSelector('.siral-card')
     await page2.click('text=Premier accès')
     await page2.fill('input[placeholder*="Identifiant"]', 'j.martin')
-    await page2.fill('input[placeholder*="Tribunal"]', 'TJ Test')
-    await page2.fill('input[placeholder*="enrôlement"]', 'CODE-TEST-2026')
+    await page2.fill('input[placeholder*="Code d\'accès"]', 'CODE-TEST-2026')
     await page2.fill('input[placeholder*="Mot de passe"]', 'motdepasse-martin-2026')
     await page2.click('text=Créer mon compte')
     await page2.waitForSelector('text=Activer votre invitation', { timeout: 20000 })
@@ -321,22 +396,22 @@ async function main() {
     })
     check('Sécurité : écrasement du trousseau/invitation d\'autrui refusé (403)', putForbidden)
 
-    // ── 9e. Sécurité : ré-enrôlement d'un compte existant refusé sans session du titulaire ──
-    const takeover = await fetch(BASE + '/api/auth/register-options', {
+    // ── 9e. Sécurité : ré-inscription d'un compte existant refusée sans session du titulaire ──
+    const takeover = await fetch(BASE + '/api/auth/password-register', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'a.chevalier', displayName: 'X', setupCode: 'CODE-TEST-2026' }),
+      body: JSON.stringify({ username: 'a.chevalier', displayName: 'X', password: 'motdepasse-pirate-2026', setupCode: 'CODE-TEST-2026' }),
     })
-    check('Sécurité : capture de compte existant via code d\'enrôlement refusée', takeover.status === 400)
+    check('Sécurité : capture de compte existant via code d\'accès refusée', takeover.status === 403, String(takeover.status))
 
-    // ── 10. Code d'enrôlement faux refusé ──
+    // ── 10. Code d'accès faux refusé ──
     const badCode = await page2.evaluate(async () => {
-      const res = await fetch('/api/auth/register-options', {
+      const res = await fetch('/api/auth/password-register', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ username: 'intrus', displayName: 'X', setupCode: 'FAUX' }),
+        body: JSON.stringify({ username: 'intrus', displayName: 'X', password: 'motdepasse-intrus-2026', setupCode: 'FAUX' }),
       })
       return res.status === 400
     })
-    check('Code d\'enrôlement incorrect : enrôlement refusé', badCode)
+    check('Code d\'accès incorrect : inscription refusée', badCode)
 
     // ── 11. API sans session refusée ──
     const noAuth = await fetch(BASE + '/api/vaults/ctx-crimorg')

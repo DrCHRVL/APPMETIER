@@ -957,19 +957,6 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
     getCurrentUser: async () => ({ displayName: me.username, computerName: 'SIRAL Web' }),
 
     // ── Config multi-utilisateurs ──
-    dataSync_pullUsersConfig: async () => {
-      try {
-        const res = await api('/api/vaults/users-config')
-        if (res.status === 404) return { status: 'missing' }
-        if (!res.ok) return { status: 'unreachable', error: 'Erreur serveur ' + res.status }
-        const { envelope } = await res.json()
-        const config = await decryptJson(key, envelope as CipherEnvelope)
-        return { status: 'ok', config }
-      } catch (e) {
-        return { status: 'unreachable', error: e instanceof Error ? e.message : 'injoignable' }
-      }
-    },
-    dataSync_pushUsersConfig: async (config: unknown) => { await vaultPush('users-config', config); return true },
     dataSync_listAdminBackups: async () => vaultVersions('users-config'),
     dataSync_restoreAdminBackup: async (filename: unknown) => {
       const payload = await vaultVersionRead('users-config', String(filename))

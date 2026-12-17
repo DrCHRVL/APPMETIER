@@ -1,12 +1,14 @@
-// utils/userManager.ts — Gestion des utilisateurs et lecture/écriture de users.json
+// utils/userManager.ts — Gestion des utilisateurs et des habilitations
 //
-// Lit users.json depuis le serveur partagé (via IPC),
-// identifie l'utilisateur courant par son Windows username,
-// et fournit les méthodes CRUD pour l'admin.
+// La config (coffre `users-config` : utilisateurs, modules, contentieux,
+// papeterie) est synchronisée par le moteur : le serveur fait foi, relecture
+// en cours de session, écritures conditionnelles de l'administrateur.
+// Identifie l'utilisateur courant et fournit les méthodes CRUD pour l'admin.
 
 import { identiteSession, estAdminTj, estSuperAdmin, estTjOrigine, tjCourantNom } from '@/lib/web/identite';
 import { appliquerPapeterie, type PapeterieTj } from '@/lib/web/papeterie';
 import { SiralBridge } from './siralBridge';
+import { syncEngine } from './dataSync/engine/SyncEngine';
 import {
   UsersConfig,
   UserProfile,
@@ -29,6 +31,13 @@ const DEFAULT_CONTENTIEUX: ContentieuxDefinition[] = [
   { id: 'enviro',  label: 'Atteintes Environnement',     color: '#16a34a', serverFolder: 'enviro',  order: 3 },
 ];
 
+// Canal du moteur de synchronisation et copie locale de secours.
+const USERS_CHANNEL = 'users-config';
+const LOCAL_KEY = 'users_config';
+
+const latest = (a: unknown, b: unknown): unknown =>
+  String(a ?? '') > String(b ?? '') ? a : b;
+
 // ──────────────────────────────────────────────
 // USER MANAGER
 // ──────────────────────────────────────────────
@@ -38,6 +47,10 @@ export class UserManager {
   private config: UsersConfig | null = null;
   private currentUser: UserProfile | null = null;
   private permissionsCtx: UserPermissionsContext | null = null;
+  private channelRegistered = false;
+  private hasLocal = false;
+  private ready = false;
+  private listeners = new Set<(ctx: UserPermissionsContext) => void>();
 
   private constructor() {}
 
@@ -137,6 +150,7 @@ export class UserManager {
       // 5. Construire les permissions
       const allContentieuxIds = this.config.contentieux.map(c => c.id);
       this.permissionsCtx = buildPermissionsContext(this.currentUser, allContentieuxIds);
+      this.ready = true;
 
       return this.permissionsCtx;
     } catch (error) {
@@ -183,6 +197,15 @@ export class UserManager {
 
   public getAllUsers(): UserProfile[] {
     return this.config?.users || [];
+  }
+
+  /**
+   * Notifié quand la config arrive du serveur en cours de session (un
+   * administrateur a changé les modules, habilitations ou contentieux).
+   */
+  public onChange(cb: (ctx: UserPermissionsContext) => void): () => void {
+    this.listeners.add(cb);
+    return () => { this.listeners.delete(cb); };
   }
 
   // ──────────────────────────────────────────────
@@ -472,93 +495,152 @@ export class UserManager {
     }
   }
 
+  /** Écriture réservée à l'administrateur du TJ (le serveur le refuse à un membre). */
+  private canWrite(): boolean {
+    return !identiteSession() || estAdminTj();
+  }
+
   /**
-   * Charge users.json depuis le serveur partagé.
+   * Canal `users-config` du moteur : le serveur fait foi, `users_config`
+   * n'est que la copie de secours. Écritures conditionnelles (fusion à trois
+   * voies : deux administrateurs qui modifient deux utilisateurs différents
+   * conservent chacun leur modification), relecture périodique en cours de
+   * session.
+   */
+  private ensureChannel(): void {
+    if (this.channelRegistered) return;
+    this.channelRegistered = true;
+    const empty = (): UsersConfig => ({ version: 1, contentieux: [], users: [], updatedAt: '', updatedBy: '' });
+    const normalize = (raw: Partial<UsersConfig> | null | undefined): UsersConfig => ({
+      ...empty(),
+      ...(raw || {}),
+      contentieux: Array.isArray(raw?.contentieux) ? raw!.contentieux : [],
+      users: Array.isArray(raw?.users) ? raw!.users : [],
+    });
+    syncEngine.register<UsersConfig>({
+      id: USERS_CHANNEL,
+      label: 'Utilisateurs et habilitations',
+      vault: () => USERS_CHANNEL,
+      // Sans copie locale, on ne pousse jamais (cf. loadUsersConfig).
+      readOnly: () => !this.canWrite() || !this.hasLocal,
+      prepare: async () => { await SiralBridge.flush(LOCAL_KEY); },
+      read: async () => {
+        const stored = await SiralBridge.getData<UsersConfig | null>(LOCAL_KEY, null);
+        if (stored === null && SiralBridge.didReadFail(LOCAL_KEY)) {
+          throw new Error('Copie locale des habilitations illisible');
+        }
+        this.hasLocal = stored !== null;
+        return normalize(stored);
+      },
+      write: async (value, before) => {
+        await SiralBridge.applySync(LOCAL_KEY, before, value);
+        this.hasLocal = true;
+        this.applyRemote(value);
+      },
+      decode: payload => normalize(payload as Partial<UsersConfig>),
+      encode: value => value,
+      // Premier passage de ce poste : la config du serveur fait foi.
+      bootstrap: (_local, server) => server,
+      merge: {
+        arrayKeys: {
+          users: (u: UserProfile) => u.windowsUsername?.toLowerCase(),
+          // Définitions (id) et affectations d'un utilisateur (contentieuxId).
+          contentieux: (c: { id?: string; contentieuxId?: string }) => c.id ?? c.contentieuxId,
+        },
+        resolve: { updatedAt: latest, updatedBy: (_l, server) => server },
+      },
+      createOnServer: () => this.hasLocal && this.canWrite(),
+    });
+  }
+
+  /** Config reçue du serveur en cours de session : permissions recalculées. */
+  private applyRemote(config: UsersConfig): void {
+    if (!this.ready || !this.currentUser) return;
+    this.config = config;
+    const name = this.currentUser.windowsUsername.toLowerCase();
+    const found = config.users.find(u => u.windowsUsername.toLowerCase() === name);
+    if (found) {
+      this.currentUser = found;
+      // Le rôle administrateur suit le serveur (cf. initialize).
+      if (identiteSession()) {
+        const admin = estAdminTj();
+        if (admin !== (found.globalRole === 'admin')) {
+          this.currentUser = { ...found, globalRole: admin ? 'admin' : null };
+        }
+      }
+    }
+    this.appliquerPapeterie();
+    this.permissionsCtx = buildPermissionsContext(this.currentUser, config.contentieux.map(c => c.id));
+    for (const cb of this.listeners) {
+      try { cb(this.permissionsCtx); } catch { /* écouteur non bloquant */ }
+    }
+  }
+
+  /**
+   * Charge la config : synchronisation avec le serveur, puis lecture de la
+   * copie locale (qui est alors la version du serveur, ou la copie de
+   * secours si le serveur est injoignable).
    *
    * Statuts retournés :
-   * - 'ok' + config : lue depuis le serveur ou cache local
+   * - 'ok' + config : version serveur, ou copie locale hors ligne
    * - 'missing' + config=null : confirmé absent côté serveur (premier lancement)
-   * - 'unreachable' + config=null : serveur injoignable ET pas de cache local
+   * - 'unreachable' + config=null : serveur injoignable ET pas de copie locale
    *   → l'appelant NE DOIT PAS créer/pousser de config par défaut.
    */
   private async loadUsersConfig(): Promise<{
     status: 'ok' | 'missing' | 'unreachable';
     config: UsersConfig | null;
   }> {
-    let serverStatus: 'ok' | 'missing' | 'unreachable' = 'unreachable';
-
-    // 1. Essayer de lire depuis le serveur partagé
-    if (typeof window !== 'undefined' && (window as any).siralBridge?.dataSync_pullUsersConfig) {
-      try {
-        const result = await (window as any).siralBridge.dataSync_pullUsersConfig();
-
-        // Compat : ancien format (config | null) toléré au cas où
-        if (result && typeof result === 'object' && 'status' in result) {
-          serverStatus = result.status;
-          if (result.status === 'ok' && result.config) {
-            await SiralBridge.setData('users_config', result.config);
-            return { status: 'ok', config: result.config };
-          }
-        } else if (result) {
-          await SiralBridge.setData('users_config', result);
-          return { status: 'ok', config: result };
-        } else {
-          // null/undefined ancien format : on ne peut pas distinguer missing/unreachable.
-          // Par sécurité on traite comme injoignable.
-          serverStatus = 'unreachable';
-        }
-      } catch (error) {
-        console.warn('UserManager: serveur inaccessible, tentative depuis le cache local', error);
-        serverStatus = 'unreachable';
-      }
-    }
-
-    // 2. Fallback : lire depuis le cache local
+    this.ensureChannel();
     try {
-      const localConfig = await SiralBridge.getData<UsersConfig>('users_config', null as any);
-      if (localConfig) {
-        console.log('UserManager: config chargée depuis le cache local (mode offline)');
-        return { status: 'ok', config: localConfig };
+      // Pas de copie locale : repartir de la version du serveur (sans base,
+      // le premier passage la reprend telle quelle).
+      const existing = await SiralBridge.getData<UsersConfig | null>(LOCAL_KEY, null);
+      if (existing === null && !SiralBridge.didReadFail(LOCAL_KEY)) {
+        await window.siralBridge?.syncBase_del?.(USERS_CHANNEL);
+      }
+    } catch { /* la synchronisation tranchera */ }
+
+    const outcome = await syncEngine.sync(USERS_CHANNEL);
+
+    try {
+      const local = await SiralBridge.getData<UsersConfig | null>(LOCAL_KEY, null);
+      if (local && Array.isArray(local.users)) {
+        if (outcome.status !== 'ok') console.log('UserManager: config chargée depuis la copie locale (hors ligne)');
+        return { status: 'ok', config: local };
       }
     } catch (error) {
-      console.error('UserManager: erreur lecture cache local', error);
+      console.error('UserManager: erreur lecture copie locale', error);
     }
-
-    // 3. Pas de cache local : remonter le statut serveur tel quel.
-    // 'missing' déclenche createDefaultConfig ; 'unreachable' annule l'init.
-    return { status: serverStatus, config: null };
+    // Synchro réussie sans rien rapporter : le coffre n'existe pas encore.
+    return { status: outcome.status === 'ok' ? 'missing' : 'unreachable', config: null };
   }
 
   /**
-   * Sauvegarde users.json sur le serveur partagé.
+   * Sauvegarde : copie locale, puis transmission au serveur par le moteur
+   * (écriture conditionnelle, fusion avec les modifications concurrentes).
    */
   private async saveConfig(): Promise<boolean> {
     if (!this.config) return false;
     // Habilitations : écriture réservée à l'administrateur du TJ (local ou
     // général) — le serveur le refuse de toute façon à un membre.
-    if (identiteSession() && !estAdminTj()) return false;
+    if (!this.canWrite()) return false;
 
     this.config.updatedAt = new Date().toISOString();
     this.config.updatedBy = this.currentUser?.windowsUsername || 'unknown';
 
     // Toujours sauvegarder en local d'abord (ne doit jamais échouer)
     try {
-      await SiralBridge.setData('users_config', this.config);
+      await SiralBridge.setData(LOCAL_KEY, this.config);
+      await SiralBridge.flush(LOCAL_KEY);
     } catch (error) {
       console.error('UserManager: erreur sauvegarde locale', error);
       return false;
     }
 
-    // Puis tenter la sauvegarde serveur (peut échouer en offline)
-    try {
-      if (typeof window !== 'undefined' && (window as any).siralBridge?.dataSync_pushUsersConfig) {
-        await (window as any).siralBridge.dataSync_pushUsersConfig(this.config);
-      }
-    } catch (error) {
-      console.warn('UserManager: sauvegarde serveur échouée (mode offline)', error);
-      // Pas de return false — le local est sauvé, ça suffira
-    }
-
+    // Puis transmission au serveur (hors ligne : au prochain cycle du moteur).
+    this.ensureChannel();
+    await syncEngine.sync(USERS_CHANNEL);
     return true;
   }
 

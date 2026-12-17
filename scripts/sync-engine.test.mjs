@@ -9,7 +9,8 @@
  *    comprises : rien de périmé n'est réinjecté) ;
  *  - modification concurrente de la même valeur : le serveur l'emporte, conflit signalé ;
  *  - modifications de champs différents : les deux sont conservées ;
- *  - le serveur change entre lecture et écriture : 409, nouvelle lecture, rien d'écrasé ;
+ *  - le serveur change entre lecture et écriture : 409, nouvelle lecture, rien
+ *    d'écrasé, fusion signalée ;
  *  - canal en lecture seule : jamais d'écriture ;
  *  - hors ligne : copie locale intacte, modification transmise au retour ;
  *  - replace() : contenu imposé au serveur et à la copie locale.
@@ -115,6 +116,8 @@ async function device(name, { readOnly = false } = {}) {
     },
   })
   d.engine.onConflicts((_label, c) => d.conflicts.push(...c))
+  d.merged = 0
+  d.engine.onMerged(() => { d.merged++ })
   d.sync = async () => { use(); return d.engine.sync('c') }
   d.replace = async (pick) => { use(); return d.engine.replace('c', pick) }
   return d
@@ -179,10 +182,12 @@ console.log('Le serveur change entre lecture et écriture (409)')
     payload.items.push({ id: 9, v: 'concurrent' })
     server.set('coffre', { token: `t${++seq}`, payload })
   }
+  const mergedBefore = B.merged
   const r = await B.sync()
   check('cycle réussi après nouvelle lecture', r.status === 'ok')
   check('écriture concurrente préservée', !!find(items(), 9))
   check('modification de B transmise', find(items(), 1).w === 'B3')
+  check('fusion après refus signalée (notification)', B.merged === mergedBefore + 1)
 }
 
 console.log('Canal en lecture seule')

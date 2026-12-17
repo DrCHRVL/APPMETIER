@@ -16,7 +16,6 @@ export const SIRAL_BRIDGE_API_NAMES = [
   'dataSync_checkAccess', 'dataSync_pull', 'dataSync_push', 'dataSync_backupServer',
   'dataSync_deleteServerBackup', 'dataSync_listServerBackups', 'dataSync_readServerBackup',
   'getCurrentUser',
-  'dataSync_pullUsersConfig', 'dataSync_pushUsersConfig',
   'globalSync_pullTags', 'globalSync_pushTags',
   'globalSync_pullAudience', 'globalSync_pushAudience',
   'globalSync_pullAlerts', 'globalSync_pushAlerts',

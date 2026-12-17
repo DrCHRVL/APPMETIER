@@ -50,16 +50,40 @@ window.addEventListener = () => {}
 window.removeEventListener = () => {}
 globalThis.document = { addEventListener: () => {}, removeEventListener: () => {}, hidden: false }
 const serveurUsersConfig = new Map() // tj → users-config (le coffre, déchiffré)
+const jetons = new Map()             // tj → jeton de version du coffre
+let seqJeton = 0
+const ecrireConfigServeur = (tj, config) => { serveurUsersConfig.set(tj, structuredClone(config)); jetons.set(tj, `v${++seqJeton}`) }
+// Stockage local d'un navigateur : propre au TJ et au compte de la session.
+const stockageLocal = new Map()
+const cleSession = (k) => `${window.__SIRAL_TJ__.active.id}|${window.__SIRAL_ME__.username}|${k}`
 window.siralBridge = {
-  getData: async () => null,
-  setData: async () => true,
+  getData: async (k) => structuredClone(stockageLocal.get(cleSession(k)) ?? null),
+  setData: async (k, v) => { stockageLocal.set(cleSession(k), structuredClone(v)); return true },
   clearData: async () => true,
   getCurrentUser: async () => ({ displayName: window.__SIRAL_ME__.username, computerName: 'test' }),
-  dataSync_pullUsersConfig: async () => {
-    const c = serveurUsersConfig.get(window.__SIRAL_TJ__.active.id)
-    return c ? { status: 'ok', config: structuredClone(c) } : { status: 'missing' }
+  // Coffre users-config du TJ actif, écriture conditionnelle (comme /api/vaults) ;
+  // écriture réservée à l'administrateur du TJ.
+  sync_vaultGet: async (name, connu) => {
+    if (name !== 'users-config') throw new Error(`coffre non simulé : ${name}`)
+    const tj = window.__SIRAL_TJ__.active.id
+    const c = serveurUsersConfig.get(tj)
+    if (!c) return { status: 'missing' }
+    const token = jetons.get(tj)
+    if (connu && connu === token) return { status: 'unchanged', token }
+    return { status: 'ok', payload: structuredClone(c), token }
   },
-  dataSync_pushUsersConfig: async (config) => { serveurUsersConfig.set(window.__SIRAL_TJ__.active.id, structuredClone(config)); return true },
+  sync_vaultPut: async (name, payload, attendu) => {
+    if (name !== 'users-config') throw new Error(`coffre non simulé : ${name}`)
+    const me = window.__SIRAL_ME__
+    if (!(me.tjAdmin || me.role === 'admin')) throw new Error('Erreur serveur 403')
+    const tj = window.__SIRAL_TJ__.active.id
+    if ((jetons.get(tj) ?? null) !== attendu) return { status: 'conflict', token: jetons.get(tj) ?? null }
+    ecrireConfigServeur(tj, payload)
+    return { status: 'ok', token: jetons.get(tj) }
+  },
+  syncBase_get: async (name) => structuredClone(stockageLocal.get(cleSession(`syncbase:${name}`)) ?? null),
+  syncBase_set: async (name, b) => { stockageLocal.set(cleSession(`syncbase:${name}`), structuredClone(b)); return true },
+  syncBase_del: async (name) => { stockageLocal.delete(cleSession(`syncbase:${name}`)); return true },
 }
 
 const imp = (rel) => import(pathToFileURL(path.join(REPO, rel)).href)
@@ -77,6 +101,7 @@ const escrow = await imp('lib/web/escrow.ts')
 const indic = await imp('lib/web/indicateurs.ts')
 const adminGen = await imp('lib/web/adminGeneral.ts')
 const { UserManager } = await imp('utils/userManager.ts')
+const { SiralBridge } = await imp('utils/siralBridge.ts')
 const { PAPETERIE } = await imp('lib/web/papeterie.ts')
 
 // ── outillage ──
@@ -165,6 +190,9 @@ async function ouvrirApp(c) {
   window.__SIRAL_ME__ = { username: m.username, displayName: m.displayName, role: m.role, tjAdmin: m.tjAdmin }
   window.__SIRAL_TJ__ = { active: m.tj, tjs: m.tjs }
   UserManager.instance = undefined
+  // Nouvel onglet : le cache mémoire du stockage local repart de zéro.
+  SiralBridge.dataCache.clear()
+  SiralBridge.rebases.clear()
   const um = UserManager.getInstance()
   const perms = await um.initialize()
   return { um, perms, me: m }
@@ -273,8 +301,9 @@ verifier('ses permissions : CRIM ORG, module instruction, pas admin',
   app.perms.accessibleContentieux.includes('crimorg') && !app.perms.accessibleContentieux.includes('ecofi')
   && app.um.getCurrentUser().modules.includes('instructions') && app.um.getCurrentUser().globalRole !== 'admin')
 // tentative d'auto-promotion dans la config d'habilitations
-const cfg = serveurUsersConfig.get(tjLille.id)
+const cfg = structuredClone(serveurUsersConfig.get(tjLille.id))
 cfg.users.find((u) => u.windowsUsername === 'lille.magistrat').globalRole = 'admin'
+ecrireConfigServeur(tjLille.id, cfg)
 app = await ouvrirApp(mag.cookie)
 verifier('une auto-promotion dans la config reste sans effet (le serveur fait foi)', app.um.getCurrentUser().globalRole !== 'admin')
 verifier('la papeterie suit le TJ (Lille)', PAPETERIE.ville === 'Lille')

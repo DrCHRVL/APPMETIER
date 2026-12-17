@@ -29,6 +29,13 @@ export const useInstructionCabinets = () => {
 
   useEffect(() => {
     refresh();
+    // Config partagée : un réglage fait sur un autre poste arrive par le moteur.
+    return InstructionConfigManager.subscribe(() => {
+      void Promise.all([
+        InstructionConfigManager.getEnabledCabinets(),
+        InstructionConfigManager.getAllCabinets(),
+      ]).then(([enabled, all]) => { setCabinets(enabled); setAllCabinets(all); });
+    });
   }, [refresh]);
 
   const getCabinetById = useCallback(

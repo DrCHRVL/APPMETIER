@@ -22,12 +22,17 @@ Toutes les données partagées passent par un seul moteur, `utils/dataSync/engin
 | Résultats d'audience | `audience` | `AudienceSyncService` |
 | Alertes (historique) | `alerts` | `AlertSyncService` |
 | Règles d'alerte d'un contentieux | `ctx-alerts-<id>` | `ContentieuxAlertsSyncService` |
-| Préférences utilisateur | `user-prefs-<user>` | `UserPreferencesSyncService` |
+| Utilisateurs, modules, habilitations, contentieux, papeterie | `users-config` | `UserManager` |
+| Préférences utilisateur (dont tâches générales, trames de clôture et de SAS, récap hebdo : champ `reglages`) | `user-prefs-<user>` | `UserPreferencesSyncService` |
 | Entraide internationale | `entraide` | `EntraideSyncService` |
 | Cartographie (annotations) | `cartographie` | `CartographieOverlaySyncService` |
 | Cartographie (contributions) | `cartographie-contributions` | `CartographieContributionsSyncService` |
-| Configuration cartographie / AIR | `cartographie-config`, `air-config` | `engine/sharedConfig.ts` |
+| Configuration cartographie / AIR / instruction (cabinets, types personnalisés) | `cartographie-config`, `air-config`, `instruction-config` | `engine/sharedConfig.ts` |
 | Instruction, AIR (privés, partage réciproque) | `instructions-<user>` / `instructions-shared__a__b`, `air-…` | `engine/partnerSync.ts` |
+
+Les habilitations (`users-config`) sont relues en cours de session : un module ouvert ou un contentieux attribué par l'administrateur s'applique sans recharger l'application (`UserManager.onChange` → `useUserStore`). Seul un administrateur du TJ écrit ce coffre ; pour un membre, le canal est en lecture seule.
+
+Restent volontairement hors du moteur : les données consultées en direct sur le serveur (pièces et documents, présence, événements partagés, journal d'audit, référentiel NATINF), les sauvegardes complètes (`snapshot-<user>`), et des états d'affichage propres à l'appareil (alertes déjà vues, options d’export PDF, accès aux dossiers du poste).
 
 Le moteur synchronise tous les canaux à plusieurs moments :
 
@@ -47,7 +52,7 @@ Pour chaque canal, le poste retient la **base** : la dernière version serveur q
    - si la **même valeur** a été modifiée des deux côtés, **le serveur l'emporte**. La valeur locale écartée est notée dans le journal local `sync_conflicts_log`, et l'utilisateur est prévenu par une notification ;
    - les objets sont fusionnés champ par champ, et les listes élément par élément (par `id`). Deux collègues qui modifient des champs différents d'une même enquête conservent donc tous les deux leur modification.
 3. **Écriture locale** de la version fusionnée. Les copies en mémoire des écrans ouverts sont « rebasées » : `SiralBridge.applySync`, qui prévient aussi les autres onglets. Elles ne peuvent donc pas écraser la version serveur.
-4. **Écriture conditionnelle** au serveur s'il reste des modifications locales à transmettre (`If-Match: <jeton>`). Si un collègue a écrit entre-temps, le serveur refuse l'écriture (409) : on relit, on refusionne et on réessaie. Aucune écriture n'en écrase une autre.
+4. **Écriture conditionnelle** au serveur s'il reste des modifications locales à transmettre (`If-Match: <jeton>`). Si un collègue a écrit entre-temps, le serveur refuse l'écriture (409) : on relit, on refusionne et on réessaie. Aucune écriture n'en écrase une autre. Quand l'envoi réussit après un tel refus sans valeur écartée, l'utilisateur en est informé (`SyncEngine.onMerged`) : « Un collègue a enregistré au même moment : ses modifications et les vôtres ont été réunies ».
 
 Deux onglets ouverts sur le même poste ne synchronisent jamais le même coffre en même temps (`navigator.locks`).
 
@@ -61,6 +66,11 @@ Deux onglets ouverts sur le même poste ne synchronisent jamais le même coffre 
 ## Premier passage d'un poste
 
 Un poste qui rencontre un coffre pour la première fois n'a pas encore de base. Il ne sait donc pas ce qu'il a modifié. Pour ce seul premier passage, on reprend l'arbitrage historique du canal : union par identifiant, et la version la plus récente l'emporte. Aucune saisie faite avant la mise à jour n'est perdue.
+
+Cas particuliers :
+
+- configurations d'équipe et habilitations : la version du serveur fait foi. Exception : `instruction-config`, autrefois propre à chaque poste. On y ajoute les cabinets et types créés sur le poste ;
+- réglages personnels autrefois propres au poste (`global_todos`, `clotureTemplate`, `sasTemplate`, `weekly_popup_config`) : versés une fois dans les préférences synchronisées. Une liste à `id` est réunie à celle venue d'un autre appareil.
 
 ## Restauration, réparation
 
@@ -77,5 +87,14 @@ La version remplacée reste dans l'historique du coffre.
 node scripts/sync-merge3.test.mjs            # fusion à trois points
 node scripts/sync-engine.test.mjs            # moteur : deux postes, faux serveur, 409, hors ligne
 node scripts/vault-cas.test.mjs              # écriture conditionnelle côté serveur
+node scripts/users-config-sync.test.mjs      # habilitations : deux administrateurs, un membre, hors ligne
+node scripts/multi-tj.test.mjs               # multi-tribunaux (habilitations par TJ)
 node scripts/carto-importance-manuelle.test.mjs
+```
+
+De bout en bout (après `npm run build`, puis copie de `.next/static` et `public` dans `.next/standalone`) :
+
+```
+node scripts/e2e-web.test.js      # dont : écriture d'un collègue reçue, modification locale transmise, 409
+node scripts/e2e-mobile.test.js   # à lancer après e2e-web
 ```

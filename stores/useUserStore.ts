@@ -15,6 +15,38 @@ import { MultiSyncManager } from '@/utils/dataSync/MultiSyncManager';
 import { syncEngine } from '@/utils/dataSync/engine/SyncEngine';
 import { ContentieuxManager } from '@/utils/contentieuxManager';
 
+type SyncModeContentieux = 'read_write' | 'read_only' | 'none';
+
+const modesDeSync = (ctx: UserPermissionsContext): Map<ContentieuxId, SyncModeContentieux> => {
+  const modes = new Map<ContentieuxId, SyncModeContentieux>();
+  for (const cId of ctx.accessibleContentieux) modes.set(cId, getSyncMode(ctx, cId));
+  return modes;
+};
+
+/** Contentieux accessibles et leur mode : ce qui détermine les données synchronisées. */
+const perimetre = (ctx: UserPermissionsContext | null): string =>
+  ctx ? JSON.stringify([...modesDeSync(ctx)].sort()) : '';
+
+/**
+ * Hydrate le cache ContentieuxManager et (re)démarre la synchronisation des
+ * contentieux accessibles. Sans l'hydratation, setEnquetes/getSyncMode/
+ * getLoadedContentieuxIds opèrent sur une Map vide → co-saisines invisibles
+ * côté cible, transfert sans cibles, listener réactif jamais déclenché.
+ */
+const brancherDonnees = async (ctx: UserPermissionsContext, defs: ContentieuxDefinition[]): Promise<void> => {
+  const syncModesAll = modesDeSync(ctx);
+  try {
+    await ContentieuxManager.getInstance().loadContentieux(defs, ctx.accessibleContentieux, syncModesAll);
+  } catch (mgrErr) {
+    console.error('UserStore: hydratation ContentieuxManager échouée', mgrErr);
+  }
+  const syncModes = new Map<ContentieuxId, 'read_write' | 'read_only'>();
+  for (const [cId, m] of syncModesAll) if (m !== 'none') syncModes.set(cId, m);
+  await MultiSyncManager.getInstance().initialize(defs, ctx.accessibleContentieux, syncModes);
+};
+
+let suiviHabilitations: (() => void) | null = null;
+
 interface UserState {
   isLoading: boolean;
   isAuthenticated: boolean;
@@ -87,38 +119,29 @@ export const useUserStore = create<UserState>((set, get) => ({
           isAuthenticated: true,
         });
 
-        // Hydrater le cache ContentieuxManager pour tous les contentieux accessibles.
-        // Sans cet appel, setEnquetes/getSyncMode/getLoadedContentieuxIds opèrent sur
-        // une Map vide → co-saisines invisibles côté cible, transfert sans cibles,
-        // listener réactif jamais déclenché.
-        const syncModesAll = new Map<ContentieuxId, 'read_write' | 'read_only' | 'none'>();
-        for (const cId of ctx.accessibleContentieux) {
-          syncModesAll.set(cId, getSyncMode(ctx, cId));
-        }
-        try {
-          await ContentieuxManager.getInstance().loadContentieux(
-            defs,
-            ctx.accessibleContentieux,
-            syncModesAll,
-          );
-        } catch (mgrErr) {
-          console.error('UserStore: hydratation ContentieuxManager échouée', mgrErr);
-        }
+        // Habilitations modifiées par un administrateur en cours de session :
+        // modules et permissions s'appliquent aussitôt ; si les contentieux
+        // accessibles changent, leur synchronisation est redémarrée.
+        suiviHabilitations?.();
+        suiviHabilitations = manager.onChange(next => {
+          const avant = perimetre(get().permissions);
+          const nextDefs = manager.getContentieux();
+          set({ user: next.user, permissions: next, contentieux: nextDefs });
+          if (perimetre(next) !== avant) {
+            brancherDonnees(next, nextDefs).catch(err =>
+              console.warn('UserStore: redémarrage de la synchronisation échoué', err));
+          }
+        });
 
+        // Indicateurs d'activité scellés pour l'administrateur général (compteurs seuls).
+        demarrerIndicateurs();
         // Le serveur fait foi : en ligne, on attend sa version des données
         // essentielles (enquêtes, vestiges de suppression, tags, audiences)
         // avant d'afficher, 8 s au plus. Au-delà, ou hors ligne, l'application
         // s'ouvre sur la copie locale — un bandeau le signale — et la synchro
         // se poursuit en arrière-plan.
-        const syncModes = new Map<ContentieuxId, 'read_write' | 'read_only'>();
-        for (const cId of ctx.accessibleContentieux) {
-          const m = syncModesAll.get(cId);
-          if (m && m !== 'none') syncModes.set(cId, m);
-        }
-        // Indicateurs d'activité scellés pour l'administrateur général (compteurs seuls).
-        demarrerIndicateurs();
         try {
-          await MultiSyncManager.getInstance().initialize(defs, ctx.accessibleContentieux, syncModes);
+          await brancherDonnees(ctx, defs);
           const online = typeof navigator === 'undefined' || navigator.onLine;
           await syncEngine.initialSync(online ? 8000 : 0);
         } catch (syncErr) {

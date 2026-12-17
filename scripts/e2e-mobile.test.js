@@ -1,10 +1,20 @@
 /**
  * SIRAL — vérification mobile (iPhone) : la porte d'entrée et l'app se
  * chargent au format téléphone, la PWA est installable.
+ * À lancer après scripts/e2e-web.test.js (réutilise son compte et ses données).
  * NODE_PATH=/tmp/node_modules node scripts/e2e-mobile.test.js
  */
-const { chromium } = require('playwright-core')
-const sparticuz = require('@sparticuz/chromium').default
+const { chromium, launchOptions } = (() => {
+  try {
+    const sparticuz = require('@sparticuz/chromium').default
+    return {
+      chromium: require('playwright-core').chromium,
+      launchOptions: async () => ({ executablePath: await sparticuz.executablePath(), args: sparticuz.args, headless: true }),
+    }
+  } catch {
+    return { chromium: require('playwright').chromium, launchOptions: async () => ({ headless: true }) }
+  }
+})()
 const { spawn } = require('child_process')
 const fs = require('fs')
 const path = require('path')
@@ -36,7 +46,7 @@ async function main() {
   })
   await waitFor(async () => (await fetch(BASE + '/api/health')).ok, 30000, 'serveur')
 
-  const browser = await chromium.launch({ executablePath: await sparticuz.executablePath(), args: sparticuz.args, headless: true })
+  const browser = await chromium.launch(await launchOptions())
   try {
     // iPhone 14/15 : 390x844, tactile, écran retina
     const context = await browser.newContext({
@@ -59,19 +69,14 @@ async function main() {
     await page.screenshot({ path: SHOTS + '/m1-login.png' })
     console.log('✅ Mobile : écran de connexion adapté au format iPhone')
 
-    // Enrôlement + déverrouillage
-    await page.click('text=Premier accès')
-    await page.fill('input[placeholder*="Identifiant"]', 'mobile.user')
-    await page.fill('input[placeholder*="enrôlement"]', 'CODE-TEST-2026')
-    await page.fill('input[placeholder*="Mot de passe"]', 'motdepasse-mobile-2026')
-    await page.click('text=Créer mon compte')
-    await page.waitForSelector('text=Initialisation du chiffrement', { timeout: 20000 })
-    await page.fill('input[placeholder*="phrase personnelle (nouvelle)"]', 'cheval correct pile batterie agrafe')
-    await page.fill('input[placeholder*="Confirmez votre phrase"]', 'cheval correct pile batterie agrafe')
+    // Connexion du compte créé par le test e2e-web (nouvel appareil) + déverrouillage
+    await page.fill('input[placeholder="Identifiant"]', 'a.chevalier')
+    await page.fill('input[placeholder="Mot de passe"]', 'motdepasse-admin-2026')
+    await page.click('text=Se connecter')
+    await page.waitForSelector('text=Déverrouillage de votre trousseau', { timeout: 20000 })
+    await page.fill('input[placeholder="Phrase personnelle"]', 'cheval correct pile batterie agrafe')
     await page.screenshot({ path: SHOTS + '/m2-unlock.png' })
-    await page.click('text=Créer mon trousseau')
-    await page.waitForSelector('text=Continuer vers l\'application', { timeout: 40000 })
-    await page.click('text=Continuer vers l\'application')
+    await page.click('text=Déverrouiller')
     await page.waitForSelector('.siral-card', { state: 'detached', timeout: 40000 })
     await page.waitForTimeout(6000)
     await page.screenshot({ path: SHOTS + '/m3-app.png' })

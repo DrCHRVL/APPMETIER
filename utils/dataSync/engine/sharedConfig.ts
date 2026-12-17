@@ -21,6 +21,9 @@ export interface SharedConfigOptions<C extends Stamped> {
   key: string;
   /** Config valide à partir d'un blob éventuellement partiel. */
   normalize: (raw: Partial<C> | null) => C;
+  /** Premier passage d'un poste qui a déjà une copie locale. Défaut : le
+   *  serveur fait foi. */
+  bootstrap?: (local: Omit<C, 'updatedAt' | 'updatedBy'>, server: Omit<C, 'updatedAt' | 'updatedBy'>) => Omit<C, 'updatedAt' | 'updatedBy'>;
 }
 
 export function sharedConfig<C extends Stamped>(opts: SharedConfigOptions<C>) {
@@ -76,7 +79,7 @@ export function sharedConfig<C extends Stamped>(opts: SharedConfigOptions<C>) {
         return { ...value, updatedAt: new Date().toISOString(), updatedBy: user?.displayName };
       },
       // Premier passage de ce poste : la config de l'équipe fait foi.
-      bootstrap: (_local, server) => server,
+      bootstrap: opts.bootstrap ?? ((_local, server) => server),
       // Coffre absent : on ne crée le partage qu'à partir d'un vrai réglage
       // local, jamais à partir des valeurs par défaut.
       createOnServer: () => hasLocal,
