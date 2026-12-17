@@ -1,4 +1,10 @@
-export type TypeAudience = 'CRPC-Def' | 'CI' | 'COPJ' | 'OI' | 'CDD';
+/**
+ * 'ORTC' : jugement du tribunal correctionnel sur ordonnance de renvoi, après
+ * information judiciaire. Ce n'est pas une orientation du parquet (l'enquête
+ * d'origine a déjà été comptée en ouverture d'information) : il n'entre dans
+ * aucun compteur d'orientation, seulement dans les condamnations et les peines.
+ */
+export type TypeAudience = 'CRPC-Def' | 'CI' | 'COPJ' | 'OI' | 'CDD' | 'ORTC';
 
 export interface CondamnationData {
   nom?: string;
@@ -233,6 +239,18 @@ export interface ResultatAudience {
   numeroAudience?: string; // Format: "YYYY-MM-DD-N"
   isDirectResult?: boolean;
   isOI?: boolean; // Pour marquer les ouvertures d'information
+  /**
+   * Résultat porté par un dossier d'INSTRUCTION (jugement sur renvoi), projeté
+   * dans les statistiques d'audience par `resultatsInstruction`
+   * (lib/stats/ecranCore.mjs). `enqueteId` y porte l'id du dossier
+   * d'instruction : jamais une enquête, ni une procédure terminée.
+   */
+  isInstructionResult?: boolean;
+  /**
+   * Jugement sur renvoi : nombre de jours d'audience. Absent = 1 jour (cas
+   * courant) ; renseigné au-delà, pour compter les audiences longues.
+   */
+  joursAudience?: number;
   isAudiencePending?: boolean; // Pour marquer les enquêtes en attente d'audience
   /**
    * Brouillon créé depuis le détail d'une enquête en cours pour stocker
@@ -355,6 +373,8 @@ export interface AudienceStats {
   nombreCOPJ: number;
   nombreOI: number;
   nombreCDD: number;
+  /** Dossiers d'instruction jugés sur renvoi (hors orientations). */
+  nombreORTC: number;
   nombreDeferements: number;
   nombreClassements: number;
   deferementsParMois: Record<string, number>;

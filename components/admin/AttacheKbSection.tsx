@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Library, UploadCloud, FolderOpen, FolderTree, Plus, PenLine, Trash2, Eye, X,
-  ChevronRight, ChevronDown, FileText, Loader2, AlertTriangle, Sparkles, Star,
+  ChevronRight, ChevronDown, FileText, Loader2, AlertTriangle, Sparkles, Star, Scissors,
 } from 'lucide-react';
 import { fileToMarkdown, titreDepuisFichier } from '@/lib/web/fileToMarkdown';
 import { collectDropEntries, incomingFromFileList, cleanRelPath, type Incoming } from '@/lib/web/folderUpload';
@@ -58,6 +58,12 @@ interface StagedKb {
 }
 
 interface TreeNode { folders: Map<string, TreeNode>; files: KbEntry[] }
+
+// Fiche coupée par l'ancien plafond d'import (400 000 caractères, mention de
+// troncature comprise) : à reverser depuis l'original pour l'avoir en entier.
+const ANCIEN_PLAFOND_KB = 400_000;
+const estTronquee = (contenu?: string) =>
+  (contenu || '').length === ANCIEN_PLAFOND_KB || (contenu || '').includes('…[conversion tronquée');
 
 export const KB_CATEGORIES = ['jurisprudence', 'textes-circulaires', 'modes-operatoires', 'fiches-reflexes', 'contacts-services', 'autre'];
 
@@ -135,7 +141,7 @@ export function AttacheKbSection({ granted, onNotice }: { granted: boolean; onNo
       };
       try {
         if (SKIP_RE.test(file.name)) throw new Error('pas de texte à extraire (image/média/archive)');
-        const { markdown, avertissement } = await fileToMarkdown(file);
+        const { markdown, avertissement } = await fileToMarkdown(file, { maxChars: Infinity });
         if (!markdown.trim()) rows.push({ ...base, erreur: avertissement || 'aucun texte extractible' });
         else rows.push({ ...base, contenu: markdown, avertissement });
       } catch (e) {
@@ -211,7 +217,7 @@ export function AttacheKbSection({ granted, onNotice }: { granted: boolean; onNo
         categorie: slug(s.categorie).slice(0, 40) || 'autre',
         chemin: cheminMd || undefined,
         description: '',
-        contenu: s.contenu.slice(0, 400_000),
+        contenu: s.contenu,
         source: s.fichier,
         updatedAt: new Date().toISOString(),
       };
@@ -260,7 +266,7 @@ export function AttacheKbSection({ granted, onNotice }: { granted: boolean; onNo
         categorie: slug(form.categorie).slice(0, 40) || 'autre',
         chemin: chemin || undefined,
         description: form.description.trim().slice(0, 300),
-        contenu: form.contenu.slice(0, 400_000),
+        contenu: form.contenu,
         updatedAt: new Date().toISOString(),
         ...(form.reflexe ? { reflexe: true } : {}),
       };
@@ -383,6 +389,11 @@ export function AttacheKbSection({ granted, onNotice }: { granted: boolean; onNo
             {e.titre}
             {e.description && <span className="ml-1.5 text-[10px] text-gray-400">— {e.description}</span>}
           </button>
+          {estTronquee(e.contenu) && (
+            <span title="Fichier tronqué à l’import (ancien plafond de 400 000 caractères) — à reverser depuis l’original">
+              <Scissors className="h-3 w-3 flex-shrink-0 text-red-500" />
+            </span>
+          )}
           <span className="whitespace-nowrap text-[10px] text-gray-400">{Math.round((e.contenu || '').length / 1000)} k</span>
           <button onClick={() => toggleReflexe(e)}
             title={e.reflexe ? 'Document réflexe — cliquer pour retirer l’étoile' : `Désigner comme document réflexe (consulté en priorité par l’attaché, ${MAX_REFLEXE} au plus)`}

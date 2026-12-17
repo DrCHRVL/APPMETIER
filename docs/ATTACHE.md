@@ -28,9 +28,8 @@ compte ce qu'il **dépose** dans SIRAL. Concrètement :
 | Lit chaque pièce versée et rédige un **CR** s'il y a du neuf (flux tendu) | fiche du dossier : bandeau d'état, CR, propositions |
 | **Actualise la description** et détecte les **mis en cause** manquants | icônes « Actualiser » de la fiche |
 | Enrichit la **cartographie** (« Enrichir », « Détecter les camps ») | panneau de revue de la carte (✓/✗) |
-| Tient le **registre des pièces**, les **recoupements**, les **rapports de dossier** | lus par Claude web via le connecteur |
+| Tient le **registre des pièces** (recoupements par entité), les **rapports de dossier** | lus par Claude web via le connecteur |
 | **Apprend** de vos ✓/✗ et de vos leçons, **étudie** vos actes signés | Paramètres → Attaché IA (propositions de méthode, trames `modele-*`) |
-| Exécute vos **routines** | propositions ✓/✗ |
 
 Ce qui a été retiré, et ne reviendra pas par la petite porte : la page
 « Assistant de justice », le fil « pendant votre absence », le panneau et les
@@ -39,6 +38,18 @@ exports), le fichier global téléchargeable et le dossier de rédaction `.zip`,
 le dépôt de pièces. Les outils correspondants du connecteur
 (`remettre_livrable`, `signaler`, `poser_question`, `produire_document`,
 `production_*`, `boite_*`, `depot_*`, `ranger_document`…) n'existent plus.
+
+Seule exception : `instru_joindre_document` joint un fichier rédigé depuis
+Claude web (.docx, .pdf, .odt, .doc ; 10 Mo max, contenu en base64) aux pièces
+d'un dossier d'instruction. Il est rangé dans l'« Archive DML » du dossier,
+original intact et ouvrable depuis l'application. L'outil n'écrase jamais un
+homonyme et reste interdit aux runs autonomes.
+
+Retirés aussi : les **routines** de l'attaché et le **chantier hebdomadaire de
+recoupements** (et sa fenêtre dans l'application). Les tâches récurrentes
+tournent désormais en **tâches planifiées Claude web** (routines claude.ai)
+avec le connecteur SIRAL ; les recoupements par entité restent servis par
+`registre_recouper`.
 
 ## Dans l'application
 
@@ -102,8 +113,7 @@ le dépôt de pièces. Les outils correspondants du connecteur
   du projet Claude web, avec diff ligne à ligne — ✓ Appliquer / ✗ Refuser.
 - **Instructions du projet Claude web**, **Consignes permanentes**,
   **Rédaction des descriptions**, **Consignes par domaine**.
-- **Skills**, **Bibliothèque de trames**, **Base de connaissances**,
-  **Routines**.
+- **Skills**, **Bibliothèque de trames**, **Base de connaissances**.
 
 ## Ce qu'il fait en arrière-plan
 
@@ -158,10 +168,9 @@ jamais perdus) ; l'ingestion tourne toujours.
   (enquêtes archivées, instructions, documents de la carte) ; ET, `OU`,
   `"expression exacte"`, casse et accents indifférents ; reprise au curseur.
   Zéro jeton.
-- **Recoupements** : veille hebdomadaire de nuit, **calcul pur** (aucune IA),
-  entre tous les dossiers et contentieux confiés ; pièces peut-être mal
-  classées signalées (`pieces_mal_classees`). Voir
-  [RECOUPEMENTS.md](RECOUPEMENTS.md).
+- **Pièces peut-être mal classées** (`pieces_mal_classees`) : calculées à la
+  demande depuis le registre, zéro jeton ; `registre_recouper` marque les
+  ponts qui ne reposent que sur de telles pièces.
 - **Graphe de la carte calculé côté serveur** (`carto_analyser`,
   `carto_chemin`) : score d'importance identique à l'écran, centralité
   d'intermédiarité, communautés, plus courts chemins sourcés. Zéro jeton.
@@ -216,19 +225,6 @@ C'est ce qui améliore la rédaction **dans Claude web** :
   « Propositions de méthode »).
 - **Progression mesurée** (30 j face aux 30 j précédents) : taux
   d'acceptation des propositions, propositions refusées, leçons notées.
-
-### Routines
-
-Consignes récurrentes (quotidiennes à HH:MM ou toutes les N heures), gérées
-dans Paramètres → Attaché IA ou depuis Claude web (`routine_lister`,
-`routine_enregistrer`, `routine_suspendre`, `routine_supprimer`). Une routine
-**ne converse pas** : elle dépose des **propositions ✓/✗** (et n'écrit
-directement que si sa consigne le demande expressément). Exemple : « Chaque
-nuit, cherche dans les pièces versées depuis la veille les liens de
-renseignement absents de la carte et propose-les. » Plafond de durée
-`SIRAL_ATTACHE_ROUTINE_TIMEOUT_MIN` (défaut 60 min ; 90 min pour une
-routine qui balaie la cartographie). L'état de la dernière exécution
-s'affiche dans la liste.
 
 ### Classements de la bibliothèque
 
@@ -285,11 +281,11 @@ Toutes chiffrées (clé globale) et versionnées ; lues par le connecteur.
 - Chaque run consigne ses jetons dans `attache/usage.jsonl` (des nombres,
   aucune donnée d'enquête). « Consommation IA » les traduit en **pourcentage
   du forfait** (fenêtre glissante de 5 h et 7 jours), par poste
-  (descriptions, mis en cause, flux, analyses de la carte, routines,
+  (descriptions, mis en cause, flux, analyses de la carte,
   apprentissage, classements, sous-agents…), avec les derniers runs.
 - **Gouverneur** : au-delà de 75 % de la fenêtre de 5 h, les lots de
   sous-agents passent en régime économe ; à 100 %, les runs de fond
-  (routines, étude, consolidation, flux, versements, interrogations,
+  (étude, consolidation, flux, versements, interrogations,
   rapports) sont **différés** — rien n'est perdu. Les demandes directes
   (actualisations, analyses de la carte) ne sont jamais mises en pause,
   seulement resserrées. L'état du bridage s'affiche dans « Consommation IA ».
@@ -312,8 +308,8 @@ Toutes chiffrées (clé globale) et versionnées ; lues par le connecteur.
                                                                    ├─ CLI claude (abonnement)
  claude.ai (connecteur)     ◄──►  /api/mcp (OAuth admin)  ◄──►     ├─ serveur MCP (outils SIRAL)
                                                                    └─ tâches de fond (flux,
-                                                                      registre, recoupements,
-                                                                      routines, apprentissage…)
+                                                                      registre, rapports,
+                                                                      apprentissage…)
 ```
 
 - **Trousseau de l'attaché** : l'admin, déverrouillé dans son navigateur,

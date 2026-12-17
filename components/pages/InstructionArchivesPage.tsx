@@ -302,6 +302,7 @@ export const InstructionArchivesPage = ({
           enqueteNumero={activeDossier.numeroInstruction}
           enqueteTags={activeDossier.tags || []}
           misEnCause={activeDossier.misEnExamen.map(m => ({ id: m.id, nom: m.nom }))}
+          defaultTypeAudience="ORTC"
         />
       )}
 

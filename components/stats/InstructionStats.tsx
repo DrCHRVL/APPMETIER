@@ -17,6 +17,7 @@ import { useInstructionStats } from '@/hooks/useInstructionStats';
 import { useInstructionCabinets } from '@/hooks/useInstructionCabinets';
 import { useNatinf } from '@/hooks/useNatinf';
 import { categoryForEntry } from '@/lib/natinf/nataff';
+import { formatJoursInstruction, topCategoriesInstruction } from '@/lib/stats/instructionCore.mjs';
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement, ChartDataLabels);
 
@@ -33,13 +34,7 @@ const SURETE_COLORS = {
   libre: '#16a34a',
 };
 
-const formatDays = (j: number): string => {
-  if (!isFinite(j)) return '—';
-  const r = Math.round(j);
-  if (r < 60) return `${r} j`;
-  const mois = Math.round(r / 30);
-  return `${mois} mois`;
-};
+const formatDays = (j: number): string => formatJoursInstruction(j);
 
 const formatNumber = (n: number, digits = 1): string =>
   Number.isInteger(n) ? String(n) : n.toFixed(digits);
@@ -62,31 +57,14 @@ export const InstructionStats: React.FC<InstructionStatsProps> = ({ dossiers }) 
   // regroupement par libellé de tag : chaque chef est résolu vers sa catégorie
   // NATINF (Vol, Stupéfiants, Blanchiment…). Un dossier est compté une fois par
   // catégorie qu'il touche, quel que soit le nombre de chefs concernés.
-  const topFaits = useMemo(() => {
-    const counts: Record<string, number> = {};
-    dossiers
-      .filter(d => !d.archived)
-      .forEach(d => {
-        const categories = new Set<string>();
-        (d.misEnExamen || []).forEach(m => {
-          (m.infractions || []).forEach(inf => {
-            const entry = inf.natinfCode ? getByCode(inf.natinfCode) : undefined;
-            // À défaut d'entrée au référentiel, on tente le classement par
-            // libellé (repli mot-clé de categoryForEntry).
-            const resolved = categoryForEntry(
-              entry ?? { code: inf.natinfCode || '', libelle: inf.qualification || '', theme: undefined },
-            );
-            categories.add(resolved?.category.label ?? 'Autres / non classé');
-          });
-        });
-        categories.forEach(c => {
-          counts[c] = (counts[c] || 0) + 1;
-        });
-      });
-    return Object.entries(counts)
-      .sort(([, a], [, b]) => b - a)
-      .slice(0, 8);
-  }, [dossiers, getByCode]);
+  const topFaits = useMemo(() => topCategoriesInstruction(dossiers, (inf: { natinfCode?: string; qualification?: string }) => {
+    const entry = inf.natinfCode ? getByCode(inf.natinfCode) : undefined;
+    // À défaut d'entrée au référentiel, classement par libellé (repli
+    // mot-clé de categoryForEntry).
+    return categoryForEntry(
+      entry ?? { code: inf.natinfCode || '', libelle: inf.qualification || '', theme: undefined },
+    )?.category.label;
+  }) as [string, number][], [dossiers, getByCode]);
 
   const sureteData = {
     labels: ['Détenu', 'ARSE', 'Contrôle judiciaire', 'Libre'],

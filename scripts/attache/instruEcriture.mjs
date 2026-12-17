@@ -13,9 +13,9 @@
  * en partage, coffre de groupe) — writeVault archive la version précédente :
  * toute écriture est réversible.
  */
-import fs from 'node:fs'
-import { attacheTj, tjDataDir, readVault, writeVault, withFileLock } from './store.mjs'
-import { encryptJson, decryptJson } from './crypto.mjs'
+import { attacheTj, writeVault, withFileLock } from './store.mjs'
+import { encryptJson } from './crypto.mjs'
+import { instructionVaultsDuGroupe } from './instru.mjs'
 import { natinfEntry } from './natinf.mjs'
 
 function authorOf(keys) {
@@ -30,15 +30,6 @@ function matchNumero(d, numero) {
   const w = normNum(numero)
   return (d.numeroInstruction && normNum(d.numeroInstruction) === w)
     || (d.numeroParquet && normNum(d.numeroParquet) === w)
-}
-
-/** Tous les coffres `instructions-<user>` du TJ confié (même énumération que instru.mjs). */
-function vaultNames() {
-  const dir = tjDataDir(attacheTj(), 'vaults')
-  if (!fs.existsSync(dir)) return []
-  return fs.readdirSync(dir)
-    .filter((f) => f.startsWith('instructions-') && f.endsWith('.json'))
-    .map((f) => f.slice(0, -'.json'.length))
 }
 
 // Ids numériques comme l'app (Date.now() + aléa), uniques dans un même appel.
@@ -101,16 +92,9 @@ export function calculatePeriodeDPEnd(dateDebut, dureeMois) {
 
 // ── Chargement / écriture ──
 
+/** Coffres du magistrat et de son groupe — même périmètre que les lectures (instru.mjs). */
 function loadVaults(keys) {
-  const out = []
-  for (const name of vaultNames()) {
-    const env = readVault(attacheTj(), name)
-    if (!env) continue
-    let payload
-    try { payload = decryptJson(keys.global, env) } catch { continue }
-    out.push({ name, payload })
-  }
-  return out
+  return instructionVaultsDuGroupe(keys)
 }
 
 /**
@@ -301,6 +285,12 @@ function normNom(s) {
   return String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
+/** Même personne quel que soit l'ordre nom / prénom (« LEMAIRE Johanny » = « Johanny Lemaire »). */
+function cleNom(s) {
+  return String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ')
+}
+
 /** Élément d'une liste par id exact, ou par nom (personnes) — erreur sinon. */
 function findIn(list, ref, quoi) {
   const arr = list || []
@@ -431,8 +421,15 @@ export async function misEnExamenInstruction(keys, a) {
     if (operation === 'ajouter') {
       const ident = cleanIdentite(a)
       if (!ident.nom) throw new Error('nom requis')
-      const dup = d.misEnExamen.find((m) => normNom(m.nom) === normNom(ident.nom))
+      const dup = d.misEnExamen.find((m) => cleNom(m.nom) === cleNom(ident.nom))
       if (dup) throw new Error(`« ${ident.nom} » est déjà mis en examen (id ${dup.id})`)
+      // Réflexe anti-doublon : un suspect du même nom est PROMU, jamais recréé à côté.
+      let suspect = a.depuisSuspect ? findIn(d.suspects, a.depuisSuspect, 'Suspect') : null
+      if (!suspect) {
+        const homonymes = (d.suspects || []).filter((x) => cleNom(x.nom) === cleNom(ident.nom))
+        if (homonymes.length > 1) throw new Error(`Plusieurs suspects « ${ident.nom} » (ids ${homonymes.map((x) => x.id).join(', ')}) — préciser depuisSuspect`)
+        suspect = homonymes[0] || null
+      }
       const mex = {
         id: newId(),
         dateMiseEnExamen: new Date().toISOString().slice(0, 10),
@@ -445,13 +442,11 @@ export async function misEnExamenInstruction(keys, a) {
       if (a.mesure) appliquerMesure(mex, a.mesure)
       d.misEnExamen.push(mex)
       // Un suspect mis en examen quitte la liste des suspects (comme la promotion dans l'app).
-      let suspectRetire
-      if (a.depuisSuspect) {
-        const s = findIn(d.suspects, a.depuisSuspect, 'Suspect')
-        d.suspects = d.suspects.filter((x) => x !== s)
-        suspectRetire = s.nom
+      if (suspect) d.suspects = d.suspects.filter((x) => x !== suspect)
+      return {
+        operation, misEnExamen: mex,
+        ...(suspect ? { suspectRetire: suspect.nom, ...(a.depuisSuspect ? {} : { promotionAutomatique: `suspect « ${suspect.nom} » (id ${suspect.id}) promu au lieu d'une nouvelle fiche` }) } : {}),
       }
-      return { operation, misEnExamen: mex, ...(suspectRetire ? { suspectRetire } : {}) }
     }
     const ref = a.id ?? a.cible
     if (ref === undefined || ref === null || ref === '') throw new Error('id ou cible (nom) du mis en examen requis')

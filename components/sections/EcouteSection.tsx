@@ -197,6 +197,14 @@ export const EcouteSection = React.memo(({ enquete, onUpdate, isEditing }: Ecout
   // Prolongation des écoutes : toujours 1 mois calendaire
   const ECOUTE_PROLONG_UNIT = 'mois' as const;
 
+  const handleRetirerProlongation = () => {
+    if (!onUpdate || !enquete || !validationEcouteId || !enquete.ecoutes) return;
+    const updated = enquete.ecoutes.map(a =>
+      a.id === validationEcouteId ? { ...a, ...ActeUtils.cancelPendingProlongation(a) } : a
+    );
+    onUpdate(enquete.id, { ecoutes: updated });
+  };
+
   const handleValidateProlongation = (date: string, duration: string, dureeUnit?: 'jours' | 'mois') => {
     if (!onUpdate || !enquete || !validationEcouteId || !enquete.ecoutes) return;
     const pUnit = dureeUnit || ECOUTE_PROLONG_UNIT;
@@ -787,6 +795,7 @@ export const EcouteSection = React.memo(({ enquete, onUpdate, isEditing }: Ecout
         isOpen={!!validationEcouteId}
         onClose={() => setValidationEcouteId(null)}
         onValidate={handleValidateProlongation}
+        onRetirer={handleRetirerProlongation}
         originalStartDate={enquete.ecoutes?.find(e => e.id === validationEcouteId)?.dateDebut}
         originalDuration={enquete.ecoutes?.find(e => e.id === validationEcouteId)?.duree}
         originalDureeUnit={enquete.ecoutes?.find(e => e.id === validationEcouteId)?.dureeUnit || 'mois'}

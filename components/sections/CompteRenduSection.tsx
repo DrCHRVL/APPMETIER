@@ -379,7 +379,7 @@ export const CompteRenduSection = memo(({
   // TOUS les comptes rendus s'affichent. Ils ont été paginés à 25 le temps
   // d'une mise à jour, pour un gel à l'ouverture des grosses fiches : la cause
   // en était la veille de recoupements qui tournait dans l'onglet, pas leur
-  // nombre. Le calcul est parti sur le serveur, et le rendu de chaque CR est
+  // nombre. Cette veille a été retirée, et le rendu de chaque CR est
   // mis en cache (cf. lib/formatCR) — un dossier n'a plus à cacher son propre
   // dossier au magistrat.
   const handleNewCR = () => {

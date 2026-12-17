@@ -6,7 +6,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { MecAutocompleteInput } from '../ui/MecAutocompleteInput';
-import { CondamnationData, Confiscations, ResultatAudience, VehiculeSaisi, ImmeubleSaisi, SaisieBancaire, CryptoSaisie, ObjetMobilier, TypeVehicule, TypeImmeuble, CategorieObjet, emptyConfiscations, migrateConfiscations, mergeConfiscations, countConfiscations, hasAnySaisies } from '@/types/audienceTypes';
+import { CondamnationData, TypeAudience, Confiscations, ResultatAudience, VehiculeSaisi, ImmeubleSaisi, SaisieBancaire, CryptoSaisie, ObjetMobilier, TypeVehicule, TypeImmeuble, CategorieObjet, emptyConfiscations, migrateConfiscations, mergeConfiscations, countConfiscations, hasAnySaisies } from '@/types/audienceTypes';
 import { StupefiantsEditor } from '../sections/StupefiantsEditor';
 import { useToast } from '@/contexts/ToastContext';
 import { useAudience } from '@/hooks/useAudience';
@@ -51,6 +51,11 @@ interface AudienceResultModalProps {
   enqueteInfractionCodes?: string[];
   onCreateGlobalTodo?: (todo: ToDoItem) => void;
   isOverboardPinned?: boolean;
+  /**
+   * Type d'audience des nouvelles lignes. Module instruction : 'ORTC'
+   * (jugement sur renvoi), sans défèrement. Défaut : 'CI', déféré.
+   */
+  defaultTypeAudience?: TypeAudience;
 }
 
 export const AudienceResultModal = ({
@@ -68,12 +73,16 @@ export const AudienceResultModal = ({
   enqueteInfractionCodes,
   onCreateGlobalTodo,
   isOverboardPinned = false,
+  defaultTypeAudience = 'CI',
 }: AudienceResultModalProps) => {
+  const defereParDefaut = defaultTypeAudience !== 'ORTC';
   // States
   const { getTagsByCategory } = useTags();
   const { natinfForTag } = useInfractionNatinf();
   const { getByCode } = useNatinf();
   const [dateAudience, setDateAudience] = useState(initialData?.dateAudience || defaultDate || '');
+  // Audience sur renvoi (module instruction) : nombre de jours d'audience.
+  const [joursAudience, setJoursAudience] = useState<number>(initialData?.joursAudience || 1);
 
   // Multi-sélection des types d'infraction, en codes NATINF natifs. Pré-remplissage
   // par ordre de priorité : codes déjà saisis dans le résultat ; sinon résolution
@@ -119,8 +128,8 @@ export const AudienceResultModal = ({
       peineAmende: 0,
       interdictionParaitre: false,
       interdictionGerer: false,
-      typeAudience: p.typeAudience || ('CI' as const),
-      defere: p.defere ?? true,
+      typeAudience: p.typeAudience || defaultTypeAudience,
+      defere: p.defere ?? defereParDefaut,
       dateDefere: p.dateDefere || pendingDateDefere,
       isPending: true,
       dateAudiencePending: p.dateAudiencePending || '',
@@ -231,8 +240,8 @@ export const AudienceResultModal = ({
         peineAmende: 0,
         interdictionParaitre: false,
         interdictionGerer: false,
-        typeAudience: 'CI' as const,
-        defere: true,
+        typeAudience: defaultTypeAudience,
+        defere: defereParDefaut,
         dateDefere: pendingDateDefere,
         isPending: false,
         isRelaxe: false,
@@ -368,6 +377,8 @@ export const AudienceResultModal = ({
         enqueteId,
         contentieuxId,
         dateAudience,
+        // Durée renseignée seulement au-delà d'une journée (1 jour = cas courant).
+        ...(defaultTypeAudience === 'ORTC' && joursAudience > 1 ? { joursAudience } : {}),
         condamnations: condamnationsAEnregistrer,
         confiscations,
         // Source canonique : codes NATINF. Les libellés sont dérivés pour la
@@ -476,6 +487,22 @@ export const AudienceResultModal = ({
               Pour les condamnés finalisés. Les dates spécifiques sont renseignées individuellement.
             </p>
           </div>
+
+          {defaultTypeAudience === 'ORTC' && (
+            <div>
+              <Label>Durée de l'audience (jours)</Label>
+              <Input
+                type="number"
+                min={1}
+                step={1}
+                value={joursAudience}
+                onChange={(e) => setJoursAudience(Math.max(1, Math.floor(Number(e.target.value) || 1)))}
+              />
+              <p className="text-sm text-gray-500 mt-1">
+                1 jour par défaut. Les audiences sur plusieurs jours sont comptées dans les statistiques.
+              </p>
+            </div>
+          )}
 
           {/* Type d'infraction (multi-sélection NATINF native, pré-remplie depuis le dossier) */}
           <div>
@@ -677,6 +704,7 @@ export const AudienceResultModal = ({
                         <option value="COPJ">COPJ</option>
                         <option value="OI">OI</option>
                         <option value="CDD">CDD</option>
+                        <option value="ORTC">TC sur renvoi (ORTC)</option>
                       </select>
                     </div>
                     <div className="flex items-center space-x-2">

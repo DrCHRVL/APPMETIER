@@ -1,8 +1,8 @@
 /**
- * InstructionResultatsContext — initialise le store des résultats d'audience
- * des dossiers d'instruction au montage. Mêmes ergonomie que AudienceContext
- * mais sur un JSON séparé (instruction_resultats__<windowsUsername>) et
- * **par utilisateur**.
+ * InstructionResultatsContext — accès au store des résultats d'audience des
+ * dossiers d'instruction. Les résultats sont portés par les dossiers (champ
+ * `resultatAudience`, branché par la page racine) ; `setUser` ne charge que
+ * l'ancien JSON local (instruction_resultats__<windowsUsername>) à migrer.
  */
 
 import React, { useEffect } from 'react';

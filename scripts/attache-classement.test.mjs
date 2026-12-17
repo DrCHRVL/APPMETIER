@@ -33,7 +33,7 @@ const { encryptJson, encryptDocBlob } = await import(`${REPO}/scripts/attache/cr
 const { grantKeyring, loadKeyring } = await import(`${REPO}/scripts/attache/keyring.mjs`)
 const keyGlobal = crypto.randomBytes(32)
 const keyCtx = crypto.randomBytes(32)
-grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'Audran CHEVALIER')
+grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'audran')
 const keys = loadKeyring()
 
 const A = '100/1/2026 - STUP AMIENS'
@@ -131,19 +131,6 @@ const rec = recouperRegistres(keys, { entite: '06 22 22 22 22' }).recoupements.f
 const coteA = rec?.dossiers.find((d) => d.dossier === A)
 attendu('recoupement : le côté A repose sur des pièces peut-être mal classées', Boolean(coteA?.pieceSuspecte) && coteA.pieceSuspecte.dossierProbable === B, JSON.stringify(coteA))
 attendu('recoupement : le côté B est sain', !rec?.dossiers.find((d) => d.dossier === B)?.pieceSuspecte)
-
-// ── la VEILLE hebdomadaire : le faux pont est marqué, les pièces listées
-const { passeRecoupements, lireSignaux } = await import(`${REPO}/scripts/attache/recoupements.mjs`)
-const veille = await passeRecoupements(keys)
-attendu('veille : pièces suspectes au résultat, avec les clés de dossier de l\'app',
-  veille.piecesSuspectes?.length === 3 && veille.piecesSuspectes.every((x) => x.dossierKey === 'enq:crimorg#1' && x.dossierProbableKey === 'enq:crimorg#2'),
-  JSON.stringify(veille.piecesSuspectes?.map((x) => [x.piece, x.dossierKey, x.dossierProbableKey])))
-const ligne = veille.signaux.find((x) => x.kind === 'telephone' && x.canon.includes('622222222'))
-attendu('veille : le faux pont de la ligne est marqué', ligne?.pieceSuspecte?.dossierProbable === B && ligne.pieceSuspecte.pieces.length === 3, JSON.stringify(ligne?.pieceSuspecte))
-const martin = veille.signaux.find((x) => x.kind === 'personne' && /martin/i.test(x.valeur))
-attendu('veille : la personne citée AUSSI dans une pièce bien classée n\'est pas marquée', martin && !martin.pieceSuspecte, JSON.stringify(martin?.pieceSuspecte || null))
-const lus = lireSignaux(keys, { nature: 'telephone' })
-attendu('recoupements_lire transmet le marquage', lus.signaux.some((x) => x.pieceSuspecte), JSON.stringify(lus.signaux.map((x) => x.pieceSuspecte || null)))
 
 fs.rmSync(SCRATCH, { recursive: true, force: true })
 if (echecs.length) {

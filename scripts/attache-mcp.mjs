@@ -25,7 +25,7 @@ import {
   listEnquetes, dossierMarkdown, readDocumentText, verifierCompletude,
   enregistrerActe, acterProlongation, classerNote, ajouterTodo, terminerTodo, listerDml,
   actualiserDescription, diagnostiquerDossier, diagnostiquerAffichage, arborescenceDocuments,
-  ajouterNatinfs, creerDossier, ajouterMec, modifierMec, modifierActe, modifierDossier, archiverDossier,
+  ajouterNatinfs, creerDossier, ajouterMec, modifierMec, modifierActe, modifierCr, modifierDossier, archiverDossier,
 } from './attache/dossier.mjs'
 import { chercherDansPieces } from './attache/recherche.mjs'
 import { STYLE_DESCRIPTION } from './attache/consignes.mjs'
@@ -37,20 +37,19 @@ import { searchNatinf } from './attache/natinf.mjs'
 import { saveArchitecture, loadArchitecture, buildChronologie } from './attache/cotes.mjs'
 import { saveTrame, listTrames, readTrame, setTrameDescription, safeTrameName, MODELE_PREFIX } from './attache/trames.mjs'
 import { saveSkill, listSkills, readSkill, deleteSkill, safeSkillName, AUTO_SKILL_PREFIX, AUTO_SKILLS_MAX, countAutoSkills } from './attache/skills.mjs'
-import { saveKbEntry, setKbMeta, setKbReflexe, listKb, readKbEntry, searchKb, KB_CATEGORIES, MAX_REFLEXE } from './attache/kb.mjs'
+import { saveKbEntry, setKbMeta, setKbReflexe, listKb, readKbEntryPage, searchKb, KB_CATEGORIES, MAX_REFLEXE } from './attache/kb.mjs'
 import { runSubagents } from './attache/subagents.mjs'
 import { listInstructionDossiers, instructionDossierMarkdown } from './attache/instru.mjs'
 import { modifierDossierInstruction, elementInstruction, misEnExamenInstruction, COLLECTIONS_INSTRUCTION } from './attache/instruEcriture.mjs'
-import { enregistrerAudience, resultatAudienceMarkdown, ISSUES_AUDIENCE, DECISIONS_AUDIENCE } from './attache/audience.mjs'
+import { joindreDocumentInstruction } from './attache/instruPieces.mjs'
+import { enregistrerAudience, enregistrerAudienceInstruction, resultatAudienceMarkdown, ISSUES_AUDIENCE, DECISIONS_AUDIENCE } from './attache/audience.mjs'
 import { listerEntraide, lireEntraide, statsEntraide, referentielEntraide, creerEntraide, importerEntraide, modifierEntraide, completerEntraide, evenementEntraide, autoriteEntraide, EVENEMENTS_ENTRAIDE } from './attache/entraide.mjs'
-import { listRoutines, upsertRoutine, deleteRoutine } from './attache/routines.mjs'
 import { addProposition, listPropositions, modifierProposition, retirerProposition } from './attache/propositions.mjs'
 import { lireRegistre, recouperRegistres } from './attache/registre.mjs'
 import { readDossierMemory, appendDossierMemory } from './attache/dossierMemory.mjs'
 import { analyserReseau, listerLiens, listerFiches, lireDocumentExNihilo, cartoHistoire, rapprochementsInterDossiers, recoupementMecs, cartoCorpus } from './attache/carto.mjs'
 import { analyseAvancee, cheminEntre } from './attache/cartoGraphe.mjs'
 import { cartoDossier, cartoPersonne, cartoLien, cartoCamp, cartoMarquer, cartoAire, cartoZone } from './attache/cartoEcriture.mjs'
-import { lireSignaux } from './attache/recoupements.mjs'
 import { pageFichierGlobal, GLOBAL_EXTRACTIONS_MAX, THEMES } from './attache/global.mjs'
 import { readInstructionsProjet, writeInstructionsProjet } from './attache/instructionsProjet.mjs'
 import { appendMemory, rewriteMemory, memoryStats, MEMORY_BUDGET } from './attache/memory.mjs'
@@ -78,19 +77,18 @@ const IS_SUBAGENT = process.env.SIRAL_ATTACHE_SUBAGENT === '1'
 // toute méthode du magistrat passe par une proposition ✓/✗.
 const IS_RUN_AUTONOME = runContext === 'apprentissage' || runContext === 'etude'
 
-// Même gouvernance pour les DONNÉES D'ENQUÊTE et les ROUTINES : un run
-// autonome n'écrit JAMAIS au dossier ni ne touche aux tâches planifiées —
+// Même gouvernance pour les DONNÉES D'ENQUÊTE : un run
+// autonome n'écrit JAMAIS au dossier —
 // il propose (proposer_*), signale, et n'agit directement que sur SES
 // méthodes. Garde-fou logiciel, pas seulement une consigne.
 const OUTILS_DOSSIER_INTERDITS_RUN_AUTONOME = new Set([
-  'enregistrer_acte', 'acter_prolongation', 'modifier_acte', 'classer_note',
+  'enregistrer_acte', 'acter_prolongation', 'modifier_acte', 'classer_note', 'modifier_cr',
   'ajouter_todo', 'terminer_todo', 'ajouter_natinfs', 'creer_dossier',
   'modifier_dossier', 'archiver_dossier', 'ajouter_mec', 'modifier_mec',
   'enregistrer_audience',
-  'instru_modifier_dossier', 'instru_element', 'instru_mis_en_examen',
+  'instru_modifier_dossier', 'instru_element', 'instru_mis_en_examen', 'instru_enregistrer_audience', 'instru_joindre_document',
   'entraide_creer', 'entraide_modifier', 'entraide_completer', 'entraide_evenement', 'entraide_autorite', 'entraide_importer',
   'actualiser_description',
-  'routine_enregistrer', 'routine_suspendre', 'routine_supprimer',
   'instructions_projet_enregistrer',
   'carto_dossier', 'carto_personne', 'carto_lien', 'carto_camp', 'carto_marquer', 'carto_aire', 'carto_zone',
 ])
@@ -249,7 +247,7 @@ const TOOLS = [
   },
   {
     name: 'pieces_mal_classees',
-    description: 'PIÈCES PEUT-ÊTRE MAL CLASSÉES — une pièce versée dans le mauvais dossier (une interception téléphonique d\'une autre affaire, par exemple) fabrique de FAUX recoupements. Repère, sans un jeton, chaque pièce dont les marques (lignes, plaques, IBAN, personnes nommées — enquêteurs et magistrats écartés) renvoient à un AUTRE dossier et presque pas au sien : marques DÉCLARÉES de l\'autre dossier (mis en cause, lignes interceptées, objets géolocalisés) ou lues dans ses pièces. Un lot versé d\'un coup au mauvais endroit ne se donne pas raison à lui-même ; l\'enquête préliminaire et l\'instruction qui en est issue sont un seul dossier. Rend, pour chaque pièce : dossier actuel, dossierProbable, certitude (forte / moyenne), et les marques qui fondent le soupçon. À CONSULTER avant de conclure sur un recoupement — registre_recouper et recoupements_lire marquent déjà (pieceSuspecte) les ponts qui ne reposent que sur de telles pièces. C\'est un SIGNALEMENT : vérifie la pièce (lire_document) et dis-le au magistrat ; rien n\'est déplacé d\'office — il la déplace lui-même d\'un clic (vue des recoupements → « Pièces mal classées ? » → « Déplacer vers … »).',
+    description: 'PIÈCES PEUT-ÊTRE MAL CLASSÉES — une pièce versée dans le mauvais dossier (une interception téléphonique d\'une autre affaire, par exemple) fabrique de FAUX recoupements. Repère, sans un jeton, chaque pièce dont les marques (lignes, plaques, IBAN, personnes nommées — enquêteurs et magistrats écartés) renvoient à un AUTRE dossier et presque pas au sien : marques DÉCLARÉES de l\'autre dossier (mis en cause, lignes interceptées, objets géolocalisés) ou lues dans ses pièces. Un lot versé d\'un coup au mauvais endroit ne se donne pas raison à lui-même ; l\'enquête préliminaire et l\'instruction qui en est issue sont un seul dossier. Rend, pour chaque pièce : dossier actuel, dossierProbable, certitude (forte / moyenne), et les marques qui fondent le soupçon. À CONSULTER avant de conclure sur un recoupement — registre_recouper marque déjà (pieceSuspecte) les ponts qui ne reposent que sur de telles pièces. C\'est un SIGNALEMENT : vérifie la pièce (lire_document) et dis-le au magistrat ; rien n\'est déplacé d\'office — c\'est lui qui la déplace.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -260,21 +258,6 @@ const TOOLS = [
       const pieces = detecterPiecesMalClassees(keys, { numero: a?.numero })
       return { total: pieces.length, pieces, ...(pieces.length ? {} : { note: 'Aucune pièce suspecte.' }) }
     },
-  },
-  {
-    name: 'recoupements_lire',
-    description: 'SIGNAUX DE LA VEILLE DES RECOUPEMENTS — le chantier hebdomadaire (calcul pur, zéro jeton) qui relit le fonds ENTIER, texte intégral des pièces et OCR compris, et note les valeurs partagées entre dossiers : même personne, même patronyme (lien familial possible), même téléphone, même adresse, même plaque, même compte/pseudo, même IBAN, même IMEI. Complète registre_recouper (qui n\'extrait que 4 types d\'entités) : ici s\'ajoutent les personnes lues DANS les pièces, les patronymes, les pseudos de réseaux sociaux et les IMEI. `inedits:true` = seulement les signaux dont les dossiers ne partagent AUCUN mis en cause déclaré — les accroches que rien ne montrait. Filtres : `numero` (un dossier), `nature` (personne | patronyme | telephone | adresse | plaque | compte | iban | imei). Un signal est un SIGNALEMENT à vérifier dans les pièces citées avant tout proposer_lien.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        numero: { type: 'string', description: 'Limiter aux signaux touchant ce dossier (numéro ou fragment du libellé).' },
-        nature: { type: 'string', description: 'Une nature de signal : personne, patronyme, telephone, adresse, plaque, compte, iban, imei.' },
-        inedits: { type: 'boolean', description: 'Seulement les ponts inédits (dossiers sans aucun mis en cause commun).' },
-        limite: { type: 'number', description: 'Facultatif — nombre max de signaux. Défaut : TOUS (seule borne : la taille d\'une réponse, la suite étant alors annoncée par offsetSuivant).' },
-        offset: { type: 'number', description: 'Rang du 1er signal (offsetSuivant de la réponse précédente).' },
-      },
-    },
-    handler: async (a) => lireSignaux(keys, { numero: a.numero, nature: a.nature, inedits: Boolean(a.inedits), limite: a.limite, offset: a.offset }),
   },
   {
     name: 'fonds_interroger',
@@ -441,6 +424,25 @@ const TOOLS = [
     write: true,
   },
   {
+    name: 'modifier_cr',
+    description: 'MODIFIE ou SUPPRIME un compte-rendu EXISTANT du dossier (id affiché dans lire_dossier : « [#i · id N] ») — même effet que l\'édition / la corbeille du CR dans l\'app. operation "modifier" : remplace le texte (contenu, titre facultatif — mêmes marques que classer_note), et/ou la date ou la signature (enqueteur) ; operation "supprimer" : retire le CR (suppression définitive, propagée à tous les postes). RÉSERVÉ aux instructions explicites du magistrat (corriger, compléter, remplacer ou supprimer un CR). Pour compléter un CR, préfère le modifier plutôt que d\'en classer un second (pas de doublon).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        numero: { type: 'string' },
+        crId: { type: 'number', description: 'id du CR (lire_dossier)' },
+        operation: { type: 'string', enum: ['modifier', 'supprimer'] },
+        titre: { type: 'string' },
+        contenu: { type: 'string', description: 'modifier : nouveau texte intégral du CR' },
+        date: { type: 'string', description: 'modifier : nouvelle date AAAA-MM-JJ' },
+        enqueteur: { type: 'string', description: 'modifier : nouvelle signature' },
+      },
+      required: ['numero', 'crId', 'operation'],
+    },
+    handler: async (a) => modifierCr(keys, a),
+    write: true,
+  },
+  {
     name: 'ajouter_todo',
     description: 'Ajoute une tâche « à faire » au dossier (rappel visible du magistrat). Reste SOBRE : quelques à-faire utiles, jamais une liste-fleuve — chaque item doit appeler un geste précis.',
     inputSchema: { type: 'object', properties: { numero: { type: 'string' }, texte: { type: 'string' } }, required: ['numero', 'texte'] },
@@ -567,13 +569,14 @@ const TOOLS = [
   },
   {
     name: 'modifier_mec',
-    description: 'Modifie un mis en cause EXISTANT (role, statut, isVictime) — cible par nom (rapprochement tolérant) ou par id. RÉSERVÉ à une instruction EXPLICITE du magistrat (« passe X en tête de réseau », « marque Y victime »). La suppression d\'un mis en cause reste manuelle (elle pose un marqueur de suppression côté client).',
+    description: 'Modifie un mis en cause EXISTANT (nom, role, statut, isVictime) — cible par nom (rapprochement tolérant) ou par id. nouveauNom RENOMME le mis en cause (correction d\'orthographe, identité complétée : « TOURBET Eddy ») ; refusé si un autre mis en cause du dossier porte déjà ce nom. RÉSERVÉ à une instruction EXPLICITE du magistrat (« passe X en tête de réseau », « marque Y victime », « corrige le nom de Z »). La suppression d\'un mis en cause reste manuelle (elle pose un marqueur de suppression côté client).',
     inputSchema: {
       type: 'object',
       properties: {
         numero: { type: 'string' },
         nom: { type: 'string', description: 'Nom du mis en cause à modifier' },
         id: { type: 'number', description: 'Ou son id exact' },
+        nouveauNom: { type: 'string', description: 'Nouveau nom du mis en cause (renommage)' },
         role: { type: 'string' },
         statut: { type: 'string' },
         isVictime: { type: 'boolean' },
@@ -637,6 +640,55 @@ RÉSERVÉ à une instruction EXPLICITE du magistrat ; dictée ambiguë (qui est 
     write: true,
   },
   {
+    name: 'instru_enregistrer_audience',
+    description: `RÉSULTATS D'AUDIENCE d'un dossier d'INSTRUCTION (module instruction) — la même saisie que la page « Archives » du module instruction, suivie de l'ARCHIVAGE du dossier (c'est dans les archives instruction que le résultat se lit et se complète). Le résultat est porté par le dossier d'instruction lui-même.
+Mêmes champs et mêmes règles qu'enregistrer_audience (une ligne par PERSONNE, peines en MOIS ENTIERS, renvois, résultat PARTIEL, complément d'un résultat existant, remplacer:true pour tout réécrire), avec deux différences :
+- les noms sont rattachés aux MIS EN EXAMEN du dossier ; infractions par défaut : les NATINF des chefs de mise en examen, sinon de la saisine in rem ;
+- orientation : défaut ORTC (jugement du tribunal correctionnel sur ordonnance de renvoi) — compté dans les condamnations et les peines des statistiques, jamais dans les orientations ni les procédures terminées (l'enquête d'origine y figure déjà en ouverture d'information). Autre voie (CRPC sur renvoi art. 180-1, CI…) : seulement si le magistrat la dit ; issue "ouverture_information" sans objet.
+numero = n° d'instruction ou de parquet (instru_lister). RÉSERVÉ à une instruction EXPLICITE du magistrat ; dictée ambiguë → demander AVANT d'écrire. Récapituler ensuite la réponse : résultat, rattachements, avertissements.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        numero: { type: 'string', description: 'N° d\'instruction ou de parquet (voir instru_lister)' },
+        issue: { type: 'string', enum: ISSUES_AUDIENCE.filter((x) => x !== 'ouverture_information'), description: 'Défaut "jugement" dès qu\'il y a des personnes' },
+        dateAudience: { type: 'string', description: 'AAAA-MM-JJ — jugement : audience où les décisions ont été rendues ; audience_a_venir : date de l\'audience ; classement : date de la décision (défaut aujourd\'hui)' },
+        dateDefere: { type: 'string', description: 'AAAA-MM-JJ — date de défèrement commune, pour les déférés sans date propre' },
+        nombreDeferes: { type: 'integer', description: 'audience_a_venir SANS personne nommée : nombre de déférés' },
+        personnes: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              nom: { type: 'string', description: 'Nom tel que dicté — rattaché au mis en examen du dossier' },
+              decision: { type: 'string', enum: DECISIONS_AUDIENCE },
+              orientation: { type: 'string', enum: ['ORTC', 'CRPC', 'CI', 'COPJ', 'CDD', 'OI'], description: 'Défaut ORTC (jugement sur renvoi)' },
+              defere: { type: 'boolean' },
+              dateDefere: { type: 'string', description: 'AAAA-MM-JJ' },
+              dateRenvoi: { type: 'string', description: 'AAAA-MM-JJ — renvoi : date de la prochaine audience' },
+              prisonFermeMois: { type: 'integer' },
+              sursisProbatoireMois: { type: 'integer' },
+              sursisSimpleMois: { type: 'integer' },
+              amende: { type: 'number', description: 'En euros' },
+              interdictionParaitre: { type: 'boolean', description: 'false la retire' },
+              lieuInterdictionParaitre: { type: 'string' },
+              dureeInterdictionParaitreMois: { type: 'integer' },
+              interdictionGerer: { type: 'boolean', description: 'false la retire' },
+              dureeInterdictionGererMois: { type: 'integer' },
+            },
+            required: ['nom'],
+          },
+        },
+        natinfCodes: { type: 'array', items: { type: 'string' }, description: 'Infractions jugées (natinf_chercher) — défaut : celles du résultat existant, sinon des chefs de mise en examen' },
+        joursAudience: { type: 'integer', description: 'Durée de l\'audience en jours (défaut 1 ; à donner quand le procès a duré 2, 3 jours… — compté dans les statistiques)' },
+        motifClassement: { type: 'string' },
+        remplacer: { type: 'boolean', description: 'Réécrire le résultat au lieu de le compléter' },
+      },
+      required: ['numero'],
+    },
+    handler: async (a) => enregistrerAudienceInstruction(keys, a),
+    write: true,
+  },
+  {
     name: 'instru_modifier_dossier',
     description: 'Modifie les champs d\'un dossier d\'INSTRUCTION (module instruction) — mêmes champs que l\'en-tête et l\'aperçu du dossier dans l\'app : nombre de COTES (cotes = valeur absolue, cotesAjouter = incrément, négatif pour corriger), état du règlement, orientation prévisible, juge, service enquêteur, dates d\'ouverture et du RI, suivis JIRS/PG, lien NPP, NARRATIF (description, remplacé ou complété) et bloc-notes « Actes à faire / à demander à la JI » (notesActesJI, remplacé ou complété). Seuls les champs fournis changent. Écriture versionnée (réversible), propagée au magistrat par la synchronisation. RÉSERVÉ à une instruction EXPLICITE du magistrat. Pour la saisine in rem, les personnes, notes, chronologie, débats JLD, OP : instru_element / instru_mis_en_examen.',
     inputSchema: {
@@ -689,8 +741,23 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
     write: true,
   },
   {
+    name: 'instru_joindre_document',
+    description: 'JOINT UN FICHIER (.docx, .pdf, .odt, .doc) aux pièces d\'un dossier d\'INSTRUCTION : l\'acte rédigé (réquisitions sur DML, rapport d\'appel, RD…) est rangé dans l\'« Archive DML » du dossier — original intact, chiffré, ouvrable depuis l\'application, relisible par lire_document. `contenuBase64` = le fichier ENTIER encodé en base64 (10 Mo max). Un homonyme n\'est jamais écrasé (suffixe _1, _2…). RÉSERVÉ à une instruction EXPLICITE du magistrat.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        numero: { type: 'string', description: 'N° d\'instruction ou de parquet' },
+        nomFichier: { type: 'string', description: 'Nom du fichier avec son extension (ex. « 2026-12-14 Réquisitions DML DUPONT.docx »)' },
+        contenuBase64: { type: 'string', description: 'Contenu intégral du fichier, encodé en base64' },
+      },
+      required: ['numero', 'nomFichier', 'contenuBase64'],
+    },
+    handler: async (a) => joindreDocumentInstruction(keys, a),
+    write: true,
+  },
+  {
     name: 'instru_mis_en_examen',
-    description: 'Ajoute, modifie ou supprime un MIS EN EXAMEN d\'un dossier d\'INSTRUCTION — identité (nom, dateNaissance, lieuNaissance, nationalite, profession, adresse), date de mise en examen, CHEFS (infractionsAjouter : qualification et/ou natinfCode, dateInfraction, lieuInfraction, explication ; infractionsSupprimer : ids ou qualifications), éléments à charge, notes, MESURE DE SÛRETÉ (mesure.type libre | cj | arse | detenu ; pour detenu : regime correctionnel|criminel, dureeMois crée la période de placement — ou, avec prolongation:true, une prolongation à la suite de la dernière période ; dates de fin calculées comme l\'app) et DML (dmlAjouter : dateDepot → échéance +10 jours ouvrables calculée ; dmlModifier : id, statut en_attente|accordee|rejetee, dateRequisitions, notes). depuisSuspect (à l\'ajout) retire la personne des suspects. Cible (modifier/supprimer) : id ou nom. Écriture versionnée (réversible). RÉSERVÉ à une instruction EXPLICITE du magistrat.',
+    description: 'Ajoute, modifie ou supprime un MIS EN EXAMEN d\'un dossier d\'INSTRUCTION — identité (nom, dateNaissance, lieuNaissance, nationalite, profession, adresse), date de mise en examen, CHEFS (infractionsAjouter : qualification et/ou natinfCode, dateInfraction, lieuInfraction, explication ; infractionsSupprimer : ids ou qualifications), éléments à charge, notes, MESURE DE SÛRETÉ (mesure.type libre | cj | arse | detenu ; pour detenu : regime correctionnel|criminel, dureeMois crée la période de placement — ou, avec prolongation:true, une prolongation à la suite de la dernière période ; dates de fin calculées comme l\'app) et DML (dmlAjouter : dateDepot → échéance +10 jours ouvrables calculée ; dmlModifier : id, statut en_attente|accordee|rejetee, dateRequisitions, notes). À l\'ajout, un SUSPECT du même nom (ordre nom/prénom indifférent) est PROMU et retiré des suspects, jamais doublé par une nouvelle fiche ; depuisSuspect le désigne explicitement (id ou nom) si le nom diffère. Cible (modifier/supprimer) : id ou nom. Écriture versionnée (réversible). RÉSERVÉ à une instruction EXPLICITE du magistrat.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1235,7 +1302,7 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
   },
   {
     name: 'kb_chercher',
-    description: 'Recherche plein-texte dans la base de connaissances (insensible casse/accents) : retourne les meilleures entrées avec un extrait autour de la première occurrence. Réflexe AVANT toute analyse juridique ou rédaction : chercher ici, puis kb_lire les entrées pertinentes.',
+    description: 'Recherche plein-texte dans la base de connaissances (insensible casse/accents) : retourne les meilleures entrées avec un extrait autour de la première occurrence et son `offset` — à passer à kb_lire pour lire directement ce passage d\'une entrée longue. Réflexe AVANT toute analyse juridique ou rédaction : chercher ici, puis kb_lire les entrées pertinentes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1249,9 +1316,17 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
   },
   {
     name: 'kb_lire',
-    description: 'Charge le contenu complet d\'une entrée de la base de connaissances par son id. Cite l\'entrée (id) quand tu t\'appuies dessus.',
-    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
-    handler: async (a) => readKbEntry(keys, a.id) ?? { erreur: 'Entrée inconnue — voir kb_lister / kb_chercher' },
+    description: 'Charge le contenu d\'une entrée de la base de connaissances par son id. Cite l\'entrée (id) quand tu t\'appuies dessus. PAGINÉ : servi par pages de 150 000 caractères max — si `offsetSuivant` figure dans la réponse (en tête, avant le contenu), l\'entrée continue : rappelle avec offset pour lire la suite, jusqu\'à ce qu\'il n\'y en ait plus.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        offset: { type: 'number', description: 'Caractère de départ (défaut 0). Utiliser offsetSuivant de la page précédente.' },
+        limite: { type: 'number', description: 'Caractères par page (défaut et max 150 000).' },
+      },
+      required: ['id'],
+    },
+    handler: async (a) => readKbEntryPage(keys, a.id, { offset: a.offset, limite: a.limite }) ?? { erreur: 'Entrée inconnue — voir kb_lister / kb_chercher' },
   },
   {
     name: 'kb_enregistrer',
@@ -1569,7 +1644,7 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
   },
   {
     name: 'carto_analyser',
-    description: 'ANALYSE CALCULÉE du réseau (cartographie) — les métriques sont calculées, pas à deviner depuis des listes : IMPORTANCE par personne (le score de la carte : dossiers, chefs, gravité NATINF, facteur temporel, contamination de l\'entourage, bonus/rôles du magistrat — décomposé, donc explicable), INTERMÉDIAIRES (centralité d\'intermédiarité de Brandes : par qui passent les chemins — une intermédiarité forte avec peu de dossiers signale un courtier discret, souvent plus intéressant que les figures visibles), COMMUNAUTÉS (Louvain : les cellules telles que la structure les dessine — à confronter aux camps cochés à la main, un écart est une information), plus les comptages historiques (figures centrales par nb de dossiers, ponts entre affaires, co-occurrences, liens tracés). Pour « qu\'est-ce qui relie X à Y ? », utiliser carto_chemin. Les rapprochements par entité (téléphone, adresse…) restent dans registre_recouper et recoupements_lire.',
+    description: 'ANALYSE CALCULÉE du réseau (cartographie) — les métriques sont calculées, pas à deviner depuis des listes : IMPORTANCE par personne (le score de la carte : dossiers, chefs, gravité NATINF, facteur temporel, contamination de l\'entourage, bonus/rôles du magistrat — décomposé, donc explicable), INTERMÉDIAIRES (centralité d\'intermédiarité de Brandes : par qui passent les chemins — une intermédiarité forte avec peu de dossiers signale un courtier discret, souvent plus intéressant que les figures visibles), COMMUNAUTÉS (Louvain : les cellules telles que la structure les dessine — à confronter aux camps cochés à la main, un écart est une information), plus les comptages historiques (figures centrales par nb de dossiers, ponts entre affaires, co-occurrences, liens tracés). Pour « qu\'est-ce qui relie X à Y ? », utiliser carto_chemin. Les rapprochements par entité (téléphone, adresse…) restent dans registre_recouper.',
     inputSchema: { type: 'object', properties: { archives: { type: 'boolean', description: 'Inclure les dossiers archivés' } } },
     handler: async (a) => {
       const r = analyserReseau(keys, { includeArchived: Boolean(a?.archives) })
@@ -1579,7 +1654,7 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
   },
   {
     name: 'carto_chemin',
-    description: 'QU\'EST-CE QUI RELIE X À Y ? Plus courts chemins entre deux personnes sur le graphe (co-présence en dossier + liens de renseignement, enquêtes archivées comprises), chaque saut CITE sa provenance (dossier partagé, lien tracé et son motif) — donc vérifiable pièce par pièce. Jusqu\'à 3 chemins de longueur minimale. Si les deux personnes ne sont pas reliées par le graphe, le dit explicitement — un pont par ENTITÉ (même téléphone, même adresse) peut exister quand même : registre_recouper / recoupements_lire. Zéro coût modèle.',
+    description: 'QU\'EST-CE QUI RELIE X À Y ? Plus courts chemins entre deux personnes sur le graphe (co-présence en dossier + liens de renseignement, enquêtes archivées comprises), chaque saut CITE sa provenance (dossier partagé, lien tracé et son motif) — donc vérifiable pièce par pièce. Jusqu\'à 3 chemins de longueur minimale. Si les deux personnes ne sont pas reliées par le graphe, le dit explicitement — un pont par ENTITÉ (même téléphone, même adresse) peut exister quand même : registre_recouper. Zéro coût modèle.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1598,7 +1673,7 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
   },
   {
     name: 'carto_corpus',
-    description: 'Point de départ de l\'ANALYSE TRANSVERSALE DE RENSEIGNEMENT : le corpus COMPLET — toutes les enquêtes (archivées comprises) ET tous les dossiers d\'instruction, avec leurs mis en cause déclarés et le nombre de pièces, plus les personnes/dossiers ex nihilo et liens déjà sur la carte. Les signaux faibles (surnoms, personnes au 2nd plan jamais mises en cause, adresses, plaques, téléphones, comptes reliant deux affaires) sont dans les PIÈCES : LOCALISE-les d\'abord dans tout le fonds avec pieces_chercher SANS numero (familles d\'indices en OU, expressions exactes ; suis curseurSuivant jusqu\'à « fin »), puis LIS EN ENTIER les pièces localisées (lire_document ; dossier_global pour un dossier complet) — et, pour un dépouillement systématique, dossier par dossier (dossier_arborescence puis lire_document, PV surtout). Prends le temps qu\'il faut : l\'exhaustivité prime. Puis recouper_personnes et PROPOSE (jamais tracé d\'office) : proposer_lien, proposer_mec_carto, proposer_dossier_carto. Idéal en routine (« chaque semaine, cherche les liens cachés entre tous les dossiers »).',
+    description: 'Point de départ de l\'ANALYSE TRANSVERSALE DE RENSEIGNEMENT : le corpus COMPLET — toutes les enquêtes (archivées comprises) ET tous les dossiers d\'instruction, avec leurs mis en cause déclarés et le nombre de pièces, plus les personnes/dossiers ex nihilo et liens déjà sur la carte. Les signaux faibles (surnoms, personnes au 2nd plan jamais mises en cause, adresses, plaques, téléphones, comptes reliant deux affaires) sont dans les PIÈCES : LOCALISE-les d\'abord dans tout le fonds avec pieces_chercher SANS numero (familles d\'indices en OU, expressions exactes ; suis curseurSuivant jusqu\'à « fin »), puis LIS EN ENTIER les pièces localisées (lire_document ; dossier_global pour un dossier complet) — et, pour un dépouillement systématique, dossier par dossier (dossier_arborescence puis lire_document, PV surtout). Prends le temps qu\'il faut : l\'exhaustivité prime. Puis recouper_personnes et PROPOSE (jamais tracé d\'office) : proposer_lien, proposer_mec_carto, proposer_dossier_carto. Idéal en tâche planifiée Claude web (« chaque semaine, cherche les liens cachés entre tous les dossiers »).',
     inputSchema: { type: 'object', properties: { archives: { type: 'boolean', description: 'Inclure les enquêtes archivées (défaut : oui)' } } },
     handler: async (a) => cartoCorpus(keys, { includeArchived: a?.archives !== false }),
   },
@@ -1799,7 +1874,7 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
   },
   {
     name: 'sous_agents',
-    description: 'Délègue un LOT de sous-tâches INDÉPENDANTES à des sous-agents Claude exécutés EN PARALLÈLE (24 max par lot). Chaque tâche = { titre, consigne } — la consigne doit être AUTONOME (numéro de dossier, chemin du document, attendu, format de réponse) : le sous-agent ne voit pas ta conversation. Ils ont les mêmes outils de LECTURE que toi mais AUCUNE écriture : leurs analyses te reviennent, c\'est toi qui agis. Idéal : analyser chaque PDF d\'un dossier, balayer chaque dossier d\'une routine, évaluer chaque trame d\'un lot. Inutile pour une tâche unique ou des étapes dépendantes.',
+    description: 'Délègue un LOT de sous-tâches INDÉPENDANTES à des sous-agents Claude exécutés EN PARALLÈLE (24 max par lot). Chaque tâche = { titre, consigne } — la consigne doit être AUTONOME (numéro de dossier, chemin du document, attendu, format de réponse) : le sous-agent ne voit pas ta conversation. Ils ont les mêmes outils de LECTURE que toi mais AUCUNE écriture : leurs analyses te reviennent, c\'est toi qui agis. Idéal : analyser chaque PDF d\'un dossier, balayer chaque dossier d\'un lot, évaluer chaque trame d\'un lot. Inutile pour une tâche unique ou des étapes dépendantes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1830,62 +1905,6 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
       }).catch(() => {})
       return results
     },
-  },
-  {
-    name: 'routine_lister',
-    description: 'Liste les routines enregistrées (consignes récurrentes exécutées automatiquement) : id, nom, cadence (heure quotidienne ou intervalle en heures), actif, dernière exécution. À consulter avant d\'en créer une (pas de doublon) et pour répondre à « quelles sont mes routines ? ».',
-    inputSchema: { type: 'object', properties: {} },
-    handler: async () => ({
-      routines: listRoutines(keys).map((r) => ({
-        id: r.id, nom: r.nom, heure: r.heure, intervalleHeures: r.intervalleHeures,
-        actif: r.actif, lastRunAt: r.lastRunAt, lastRunOk: r.lastRunOk,
-        prompt: String(r.prompt || '').slice(0, 400),
-      })),
-    }),
-  },
-  {
-    name: 'routine_enregistrer',
-    description: 'Crée ou met à jour une ROUTINE — quand le magistrat te confie une tâche RÉCURRENTE en conversation (« chaque matin vérifie… », « toutes les semaines fais le point… », « chaque nuit analyse… ») : c\'est TOI qui l\'enregistres, au lieu de lui demander d\'ouvrir Paramètres. Rédige le prompt de la routine comme une consigne AUTONOME et précise (le run ne verra pas cette conversation) : quoi faire, sur quels dossiers, où déposer le travail (proposer_* pour ce qui est détecté — le magistrat tranche ✓/✗ ; une écriture directe seulement si la routine la demande expressément ; personne ne lit la réponse du run). heure « HH:MM » pour une quotidienne, OU intervalleHeures. Pour une tâche lourde (balayage de tous les dossiers), préfère une heure de NUIT. id pour modifier une routine existante (routine_lister). Confirme au magistrat ce que tu as enregistré (nom + cadence).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string', description: 'id d\'une routine existante à modifier (sinon création)' },
-        nom: { type: 'string', description: 'Nom court (ex: « Point hebdo échéances »)' },
-        prompt: { type: 'string', description: 'La consigne complète et autonome exécutée à chaque échéance' },
-        heure: { type: 'string', description: 'HH:MM pour une routine quotidienne (ex: 22:30 pour la nuit)' },
-        intervalleHeures: { type: 'number', description: 'OU toutes les N heures (1-168)' },
-        actif: { type: 'boolean', description: 'Défaut true' },
-      },
-      required: ['nom', 'prompt'],
-    },
-    handler: async (a) => upsertRoutine(keys, { ...a, actif: a.actif !== false }),
-    write: true,
-  },
-  {
-    name: 'routine_suspendre',
-    description: 'Suspend (actif:false) ou réactive (actif:true) une routine existante, sans la supprimer — quand le magistrat dit « mets en pause la routine X » / « relance-la ».',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string', description: 'id de la routine (routine_lister)' },
-        actif: { type: 'boolean', description: 'false = suspendre, true = réactiver' },
-      },
-      required: ['id', 'actif'],
-    },
-    handler: async (a) => {
-      const r = listRoutines(keys).find((x) => x.id === a.id)
-      if (!r) throw new Error('Routine inconnue — voir routine_lister')
-      await upsertRoutine(keys, { ...r, actif: a.actif === true })
-      return { id: r.id, nom: r.nom, actif: a.actif === true }
-    },
-    write: true,
-  },
-  {
-    name: 'routine_supprimer',
-    description: 'Supprime une routine — UNIQUEMENT sur demande explicite du magistrat (« supprime la routine X »). Pour arrêter temporairement : routine_suspendre.',
-    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
-    handler: async (a) => deleteRoutine(keys, a.id),
-    write: true,
   },
 ]
 
@@ -1958,7 +1977,7 @@ export async function dispatchMcp(req, options = {}) {
       }
       if ((IS_RUN_AUTONOME || contexte === 'apprentissage' || contexte === 'etude') && OUTILS_DOSSIER_INTERDITS_RUN_AUTONOME.has(tool.name)) {
         return reply({
-          content: [{ type: 'text', text: JSON.stringify({ erreur: `Run autonome : ${tool.name} est réservé aux instructions explicites du magistrat. Dépose une proposition (proposer_*) — jamais d'écriture d'office au dossier ni aux routines.` }) }],
+          content: [{ type: 'text', text: JSON.stringify({ erreur: `Run autonome : ${tool.name} est réservé aux instructions explicites du magistrat. Dépose une proposition (proposer_*) — jamais d'écriture d'office au dossier.` }) }],
           isError: true,
         })
       }
@@ -1998,7 +2017,7 @@ const OUTILS_HORS_CONNECTEUR = new Set(['sous_agents'])
 
 const INSTRUCTIONS_CONNECTEUR = [
   `SIRAL — application métier du parquet (contentieux ${attacheContentieux()}). Tu agis pour le compte du magistrat administrateur, authentifié via OAuth.`,
-  'Points d\'entrée : lister_dossiers (enquêtes) · instru_lister (module instruction ; écritures : instru_modifier_dossier, instru_element, instru_mis_en_examen) · lire_dossier (détail, sections paginées) · enregistrer_audience (résultats d\'audience dictés par le magistrat — défèrements, orientations, peines, relaxes, renvois, classement, OI — puis archivage) · dossier_arborescence puis lire_document (pièces) · pieces_chercher (LOCALISER une information dans les pièces et les fiches sans tout relire) · registre_lire (sommaire pièce par pièce : type, date, personnes, entités, résumé) · registre_recouper (entités partagées entre dossiers, pièces citées) · stats_ecran / stats_synthese / stats_graphique (chiffres et graphiques) · entraide_lister (module Entraide internationale, registre partagé ; écritures : entraide_creer, entraide_evenement, entraide_modifier, entraide_autorite, entraide_importer ; chiffres : entraide_stats).',
+  'Points d\'entrée : lister_dossiers (enquêtes) · instru_lister (module instruction ; écritures : instru_modifier_dossier, instru_element, instru_mis_en_examen ; résultats d\'audience : instru_enregistrer_audience) · lire_dossier (détail, sections paginées) · enregistrer_audience (résultats d\'audience dictés par le magistrat — défèrements, orientations, peines, relaxes, renvois, classement, OI — puis archivage) · dossier_arborescence puis lire_document (pièces) · pieces_chercher (LOCALISER une information dans les pièces et les fiches sans tout relire) · registre_lire (sommaire pièce par pièce : type, date, personnes, entités, résumé) · registre_recouper (entités partagées entre dossiers, pièces citées) · stats_ecran / stats_synthese / stats_graphique (chiffres et graphiques) · entraide_lister (module Entraide internationale, registre partagé ; écritures : entraide_creer, entraide_evenement, entraide_modifier, entraide_autorite, entraide_importer ; chiffres : entraide_stats).',
   'STATISTIQUES — le magistrat lit une PAGE « Statistiques » organisée par ANNÉE (sélecteur en haut) et en quatre sections : Statistiques générales · Types d\'infractions · Résultats d\'audience · Statistiques instruction. Ses chiffres sont ceux de cette page.',
   '  1. Toute question sur « mes statistiques », un chiffre affiché, un écart, une année civile → stats_ecran (annee) : il rend la page CARTE PAR CARTE, avec le titre exact de chaque carte, sa valeur et sa règle de calcul. Une période non calendaire (semestre, trimestre, « depuis mars ») → stats_synthese (du/au). Les années disponibles → stats_annees.',
   '  2. NE JAMAIS RECALCULER un chiffre déjà rendu, ni le reconstituer en additionnant des listes de dossiers : les règles de la page sont subtiles (procédures terminées HORS classements et ouvertures d\'information ; orientations comptées 1 par dossier mais 1 par prévenu en CRPC ; RELAXES comptées à part, hors condamnations et hors moyennes de peine, mais leur défèrement reste compté ; déférements comptés à leur date réelle et non à la date d\'audience ; saisies d\'enquête ≠ confiscations d\'audience ; l\'année en cours s\'arrête au mois courant). Un recalcul « de bon sens » donne un autre nombre que l\'écran — c\'est l\'erreur à ne pas commettre. Reprendre la valeur, et citer la carte d\'où elle vient.',
@@ -2007,7 +2026,7 @@ const INSTRUCTIONS_CONNECTEUR = [
   '  5. Pour VOIR ce qu\'il voit : stats_graphique, avec `graphiques` (plusieurs d\'un coup) et `annee`. Décrire les dynamiques d\'après l\'image, mais donner les nombres d\'après les données jointes.',
   'GROS STOCK ET ARCHIVES : lister_dossiers est paginé et filtrable — portee:"archives" (les archivés SEULS), portee:"toutes", `filtre` (numéro, objet, mis en cause), offset/limit ; la réponse dit ce qui reste et à quel offset reprendre. Une population de dossiers n\'est jamais hors de portée : déroule les pages.',
   'CARTOGRAPHIE — sur instruction expresse du magistrat, TOUT se modifie directement sur la carte : carto_dossier (dossiers ex nihilo : fiche, personnes, documents, suppression), carto_personne (fiches : nom, surnoms, statut, notes), carto_lien, carto_camp, carto_marquer (bonus, rôle, épingle), carto_aire (aires annotées), carto_zone (zones des tags). État courant : carto_lire_fiches et carto_lister_liens. Ce que tu détectes de toi-même reste une proposition (proposer_*).',
-  'TRAVAIL DE FOND SUR UN DOSSIER (réquisitoire définitif, synthèse générale, dépouillement) : dossier_global — TOUTES les pièces en texte dans un seul fichier : en tête la fiche du dossier, la chronologie et le registre des pièces ; puis le sommaire et un bloc par pièce, classées par THÈME (auditions, synthese, telephonie, expertises, surveillances, decisions, autres — `theme` pour n\'en lire qu\'un), chaque pièce portant un numéro stable P-xxxx (citable d\'une conversation à l\'autre) et son chemin (la cote) ; paginé ; dossier volumineux : thème par thème ou pochette par pochette (panorama de dossier_arborescence). Pour LOCALISER sans tout lire : pieces_chercher (avec numero : un dossier ; SANS numero : TOUT le fonds — enquêtes archivées, instructions, documents de la carte — avec alternatives en OU et "expressions exactes"), registre_lire. Pour CROISER des affaires : registre_recouper (entités partagées, `entite` pour une valeur précise), recoupements_lire (veille hebdomadaire, `inedits:true` pour les ponts que rien ne montrait ; un signal marqué `pieceSuspecte` est un faux pont probable — pieces_mal_classees liste les pièces versées dans le mauvais dossier), carto_analyser et carto_chemin (sourcé).',
+  'TRAVAIL DE FOND SUR UN DOSSIER (réquisitoire définitif, synthèse générale, dépouillement) : dossier_global — TOUTES les pièces en texte dans un seul fichier : en tête la fiche du dossier, la chronologie et le registre des pièces ; puis le sommaire et un bloc par pièce, classées par THÈME (auditions, synthese, telephonie, expertises, surveillances, decisions, autres — `theme` pour n\'en lire qu\'un), chaque pièce portant un numéro stable P-xxxx (citable d\'une conversation à l\'autre) et son chemin (la cote) ; paginé ; dossier volumineux : thème par thème ou pochette par pochette (panorama de dossier_arborescence). Pour LOCALISER sans tout lire : pieces_chercher (avec numero : un dossier ; SANS numero : TOUT le fonds — enquêtes archivées, instructions, documents de la carte — avec alternatives en OU et "expressions exactes"), registre_lire. Pour CROISER des affaires : registre_recouper (entités partagées, `entite` pour une valeur précise ; un pont marqué `pieceSuspecte` est un faux pont probable — pieces_mal_classees liste les pièces versées dans le mauvais dossier), carto_analyser et carto_chemin (sourcé).',
   'RÉDACTION DES ACTES : c\'est ICI, dans Claude web, qu\'ils se rédigent — l\'attaché de SIRAL ne rédige plus (il actualise, recoupe, prépare). Avant de rédiger : instructions_projet_lire (les instructions de référence du projet, tenues dans SIRAL et révisées sur les corrections du magistrat — elles peuvent être plus récentes que celles collées dans le projet), trames_lister / trame_lire (le plan-type du magistrat, qui PRIME sur un modele-* du même type), skills_lister / skill_lire (sa méthode), kb_chercher / kb_lire (son fond documentaire, documents ★ en réflexe), lire_dossier (NATINF enregistrés, mis en cause, échéancier) et chronologie_lire. Les instructions, la mémoire et la base de connaissances de ton projet Claude web PRIMENT sur ces ressources ; SIRAL les garde en mémoire et les améliore (propositions ✓/✗ du magistrat).',
   'Écritures (actes, CR, à-faire, NATINF, dossiers…) : réservées aux instructions explicites du magistrat — en cas de doute, demande-lui dans la conversation avant d\'écrire. Chaque écriture est versionnée (réversible) et journalisée dans son audit ; les données partagées sont signées de son nom, jamais « IA ».',
   'Un acte rédigé ici se LIVRE ICI, dans la conversation (texte complet prêt à signer, ou fichier Word si le magistrat le demande) — il n\'est JAMAIS rangé dans SIRAL et il n\'y a AUCUN acte à valider dans SIRAL : ne l\'annonce jamais (« valider l\'acte dans SIRAL » est faux). Les analyses et synthèses restent elles aussi dans la conversation. Si le magistrat veut que la mesure (écoute, géolocalisation, prolongation) figure à l\'échéancier : enregistrer_acte / acter_prolongation, sur son instruction explicite.',
@@ -2039,7 +2058,7 @@ export async function handleConnectorMessage(message) {
 }
 
 // ── Boucle stdio (une ligne = un message) — exécution directe par le CLI ──
-// Les runs de l'attaché (actualisation, flux, carte, routines, apprentissage)
+// Les runs de l'attaché (actualisation, flux, carte, apprentissage)
 // voient tous les outils.
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
 if (isMain) {

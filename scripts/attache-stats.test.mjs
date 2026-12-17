@@ -33,7 +33,7 @@ const { grantKeyring } = await import(`${REPO}/scripts/attache/keyring.mjs`)
 // ── Clés : global + ctx-crimorg
 const keyGlobal = crypto.randomBytes(32)
 const keyCtx = crypto.randomBytes(32)
-grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'Audran CHEVALIER')
+grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'audran')
 
 // ── Données réalistes : 6 enquêtes, résultats d'audience S1 2026
 const enquetes = [
@@ -165,7 +165,7 @@ fs.writeFileSync(path.join(DATA_DIR, 'vaults', 'ctx-crimorg.json'), JSON.stringi
 // ── Coffre instruction (module instruction : onglet « Statistiques instruction »)
 const dossiersInstruction = [
   {
-    id: 1, numeroInstruction: '1/26/8', numeroParquet: '85103/843/2026', cabinetId: 'cab-1',
+    id: 1, contentieuxId: 'crimorg', numeroInstruction: '1/26/8', numeroParquet: '85103/843/2026', cabinetId: 'cab-1',
     dateOuverture: '2026-01-20', dateMiseAJour: '2026-06-01', cotesTomes: 12, etatReglement: '175_recu',
     evenements: [{ type: '175_rendu', date: '2026-06-01' }],
     misEnExamen: [
@@ -176,14 +176,26 @@ const dossiersInstruction = [
     debatsJLD: [],
   },
   {
-    id: 2, numeroInstruction: '2/26/8', numeroParquet: '85109/700/2026', cabinetId: 'cab-2',
+    id: 2, contentieuxId: 'crimorg', numeroInstruction: '2/26/8', numeroParquet: '85109/700/2026', cabinetId: 'cab-2',
     dateOuverture: '2025-09-01', dateMiseAJour: '2026-05-01', cotesTomes: 4,
     misEnExamen: [{ nom: 'D', mesureSurete: { type: 'arse', depuis: '2025-10-01' }, dmls: [] }],
     debatsJLD: [],
   },
 ]
-const envInstruction = encryptJson(keyGlobal, { dossiers: dossiersInstruction })
+// Dossier SANS contentieux : l'écran ne l'affiche pas sous « crimorg »
+// (app/page.tsx filtre sur contentieuxId) — le connecteur non plus.
+const sansContentieux = {
+  id: 3, numeroInstruction: '4/23/16', numeroParquet: '23.117.107', cabinetId: 'cab-4',
+  dateOuverture: '2023-04-28', dateMiseAJour: '2026-01-01', cotesTomes: 50,
+  misEnExamen: [{ nom: 'E', mesureSurete: { type: 'cj', depuis: '2023-05-01' }, dmls: [] }],
+  debatsJLD: [],
+}
+const envInstruction = encryptJson(keyGlobal, { dossiers: [...dossiersInstruction, sansContentieux] })
 fs.writeFileSync(path.join(DATA_DIR, 'vaults', 'instructions-audran.json'), JSON.stringify(envInstruction))
+// Mêmes dossiers dans le coffre de l'autre magistrat et dans le coffre de
+// GROUPE : l'app les fusionne par id ; ils ne comptent qu'une fois.
+fs.writeFileSync(path.join(DATA_DIR, 'vaults', 'instructions-jade.json'), JSON.stringify(encryptJson(keyGlobal, { dossiers: dossiersInstruction })))
+fs.writeFileSync(path.join(DATA_DIR, 'vaults', 'instructions-shared__audran__jade.json'), JSON.stringify(encryptJson(keyGlobal, { dossiers: dossiersInstruction })))
 
 // ── Lancement du serveur MCP en stdio, comme le CLI
 const child = spawn('node', [path.join(REPO, 'scripts/attache-mcp.mjs')], {
@@ -361,7 +373,13 @@ attendu('instruction : 2 dossiers, 4 MEX (1 détenu, 1 CJ, 1 ARSE, 1 libre)',
   JSON.stringify(instruCartes['Mis en examen']?.detail))
 attendu('instruction : 1 dossier à régler avec détenu (art. 175)', instruCartes['Dossiers à régler (art. 175 CPP)'].valeur === 1
   && instruCartes['Dossiers à régler (art. 175 CPP)'].detail.avecDetenu === 1, JSON.stringify(instruCartes['Dossiers à régler (art. 175 CPP)']?.detail))
-attendu('instruction : 1 DML en attente', instruCartes['Demandes de mise en liberté'].detail.enAttente === 1, JSON.stringify(instruCartes['Demandes de mise en liberté']?.detail))
+attendu('instruction : 1 DML en attente', instruCartes['Volume procédural'].detail.dmlEnAttente === 1, JSON.stringify(instruCartes['Volume procédural']?.detail))
+attendu('instruction : coffres fusionnés, dossier sans contentieux écarté (2 dossiers, 8 cotes de moyenne)',
+  instruCartes['Dossiers d\'instruction'].detail.total === 2 && instruCartes['Volume procédural'].valeur === 8,
+  JSON.stringify([instruCartes['Dossiers d\'instruction']?.detail, instruCartes['Volume procédural']?.valeur]))
+attendu('instruction : âges affichés comme à l\'écran', /^\d+ (j|mois)$/.test(instruCartes['Âge des dossiers'].valeur), instruCartes['Âge des dossiers']?.valeur)
+attendu('instruction : cartes de l\'écran présentes', ['Répartition des mesures de sûreté', 'Principales catégories d\'infraction', 'Délai moyen de clôture par cabinet'].every((t) => instruCartes[t]),
+  Object.keys(instruCartes || {}).join(' | '))
 
 // Année sans donnée : la page reste lisible et le dit
 const vide = await rpc('tools/call', { name: 'stats_ecran', arguments: { annee: 2024 } })

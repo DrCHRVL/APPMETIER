@@ -90,6 +90,8 @@ d'y rédiger** : l'application n'a plus ni chat ni atelier d'actes.
   citées par leur numéro P-xxxx ;
 - « Enregistre l'autorisation d'écoute signée ce matin » → `modifier_acte`
   (écriture versionnée, auditée) ;
+- « Complète / corrige / supprime le CR de la GAV » → `modifier_cr`
+  (operation `modifier` ou `supprimer`, id du CR lu dans `lire_dossier`) ;
 - « Rédige la prolongation » → `trame_lire` + `skill_lire` +
   `lire_dossier`, rédaction et livraison ici, dans la conversation (rien
   n'est rangé dans SIRAL) ;
@@ -135,6 +137,39 @@ La réponse récapitule le résultat enregistré (personne par personne), les
 rattachements de noms et les avertissements ; `lire_dossier` affiche le
 résultat en vigueur. Comme toute écriture du connecteur : versionnée
 (Sauvegardes → versions du coffre `audience`) et auditée.
+
+**Dossiers d'instruction** : `instru_enregistrer_audience` fait la même
+saisie pour un dossier du module instruction (page « Archives » de
+l'instruction), avec les mêmes règles. Le résultat est porté par le dossier
+lui-même (champ `resultatAudience`, synchronisé avec le coffre
+`instructions-<user>`), les noms se rattachent aux mis en examen, les
+infractions par défaut sont les NATINF des chefs de mise en examen (sinon de
+la saisine in rem), et le dossier est archivé. Pas d'« ouverture
+d'information ». L'orientation par défaut est **ORTC** (tribunal
+correctionnel sur ordonnance de renvoi), sans défèrement ; une autre voie
+(CRPC sur renvoi…) se donne explicitement. `joursAudience` porte la durée du
+procès quand il a duré plus d'une journée. Les résultats saisis dans l'app
+avant ce changement (JSON local au poste) sont recopiés dans leur dossier au
+premier chargement.
+
+**Jugements sur renvoi dans les statistiques** (lib/stats/renvoiCore.mjs,
+partagé par l'écran, le PDF, `stats_ecran` et `stats_synthese`) : les
+résultats des dossiers d'instruction du contentieux entrent dans les
+condamnations, les peines, les amendes, les interdictions, les confiscations
+et la carte « Peines moyennes par type d'audience » (ligne ORTC). Ils
+n'entrent **jamais** dans les orientations ni les procédures terminées :
+l'enquête d'origine y figure déjà en ouverture d'information. `stats_ecran`
+les détaille dans la carte « Jugements sur renvoi après information » :
+condamnés, relaxés, prison ferme, audiences de plusieurs jours et enquête
+d'origine (`explicite` = lien saisi sur le dossier ; `numero` / `mis_en_cause`
+= détection par n° de parquet ou par noms communs avec chronologie cohérente,
+à faire confirmer).
+
+**Section instruction** : le connecteur lit les dossiers comme l'app —
+fusion des coffres personnels et de groupe par id (un dossier partagé compte
+une fois), suppressions appliquées, dossiers du contentieux seulement — et
+rend les mêmes cartes, titres, arrondis et unités que l'écran (âges en mois
+de 30 jours au-delà de 60 jours).
 
 ## Statistiques : les mêmes chiffres qu'à l'écran
 

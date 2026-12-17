@@ -6,8 +6,8 @@
  *     désigne bien le pont d'un haltère, Louvain sépare bien deux cliques,
  *     les plus courts chemins sont trouvés (et l'absence de chemin est dite).
  *  2. Bout en bout sur de VRAIS coffres chiffrés : construireGraphe /
- *     analyseAvancee / cheminEntre / lireSignaux, avec configuration
- *     partagée, overlay carto (lien, rôle, bonus) et coffre de veille.
+ *     analyseAvancee / cheminEntre, avec configuration
+ *     partagée et overlay carto (lien, rôle, bonus).
  *  3. FIDÉLITÉ : sur les mêmes entrées, le score serveur est EXACTEMENT
  *     celui du moteur TypeScript de l'app (utils/mindmapGraph.ts, transpilé
  *     à la volée comme dans carto-scoring.test.mjs). C'est la garantie que
@@ -176,51 +176,6 @@ const { construireGraphe, analyseAvancee, cheminEntre } =
 
   const r4 = cheminEntre(keys, { de: 'INCONNU Jean', vers: 'PETIT Ana' })
   verifie('personne inconnue : erreur explicite', Boolean(r4.erreur), JSON.stringify(r4))
-}
-
-// ── Veille des recoupements exposée à l'IA
-{
-  const dossierRef = (key, numero, label) => ({ key, numero, label, nature: 'enquete', contentieuxId: 'crimorg' })
-  const resultat = {
-    v: 1, calculeAt: '2026-08-30T02:00:00Z', dureeMs: 1000,
-    perimetre: { contentieux: ['crimorg'], dossiers: 3, pieces: 12, piecesLues: 12 },
-    signaux: [
-      {
-        id: 'telephone:0612345678', kind: 'telephone', valeur: '06 12 34 56 78', canon: '0612345678',
-        score: 0.95, stateKey: 'e1|e3', dossierKeys: ['e1', 'e3'], pontInedit: true,
-        occurrences: [
-          { dossier: dossierRef('e1', '2026/000001 - RESEAU NORD'), origine: 'document', detail: 'PV/aud1.pdf', valeurBrute: '06 12 34 56 78', extrait: 'joignable au 06 12 34 56 78 selon' },
-          { dossier: dossierRef('e1', '2026/000001 - RESEAU NORD'), origine: 'document', detail: 'PV/aud2.pdf', valeurBrute: '0612345678' },
-          { dossier: dossierRef('e1', '2026/000001 - RESEAU NORD'), origine: 'cr', detail: 'CR du 3 mars', valeurBrute: '06.12.34.56.78' },
-          { dossier: dossierRef('e3', '2026/000003 - BLANCHIMENT'), origine: 'ecoute', detail: 'ligne 12', valeurBrute: '0612345678', declaree: true },
-        ],
-      },
-      {
-        id: 'personne:dupont karim', kind: 'personne', valeur: 'DUPONT Karim', canon: 'dupont karim',
-        score: 0.9, stateKey: 'e1|e2', dossierKeys: ['e1', 'e2'], pontInedit: false,
-        occurrences: [
-          { dossier: dossierRef('e1', '2026/000001 - RESEAU NORD'), origine: 'mec', valeurBrute: 'DUPONT Karim', declaree: true },
-          { dossier: dossierRef('e2', '2026/000002 - STUP SUD'), origine: 'mec', valeurBrute: 'DUPONT Karim', declaree: true },
-        ],
-      },
-    ],
-  }
-  fs.writeFileSync(path.join(DATA_DIR, 'vaults', 'recoupements.json'), JSON.stringify(
-    encryptJson(keyGlobal, resultat),
-  ))
-  const { lireSignaux } = await import(`${REPO}/scripts/attache/recoupements.mjs`)
-
-  const tout = lireSignaux(keys, {})
-  verifie('veille : les deux signaux sont servis', tout.total === 2 && tout.signaux.length === 2)
-  verifie('veille : nature lisible + valeur', tout.signaux[0].nature === 'Même ligne'
-    && tout.signaux[0].valeur === '06 12 34 56 78', JSON.stringify(tout.signaux[0]))
-  const occE1 = tout.signaux[0].occurrences.filter((o) => o.dossier.includes('000001'))
-  verifie('veille : TOUTES les occurrences servies (plus de coupe à 2 par dossier)', occE1.length === 3, JSON.stringify(occE1))
-
-  verifie('veille : filtre inedits', lireSignaux(keys, { inedits: true }).total === 1)
-  verifie('veille : filtre nature', lireSignaux(keys, { nature: 'personne' }).total === 1)
-  verifie('veille : filtre numero', lireSignaux(keys, { numero: 'BLANCHIMENT' }).total === 1)
-  verifie('veille : pagination', lireSignaux(keys, { limite: 1, offset: 1 }).signaux.length === 1)
 }
 
 // ─────────────────────────────────────────────────────────────────────────

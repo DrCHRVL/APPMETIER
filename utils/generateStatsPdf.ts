@@ -512,6 +512,9 @@ export function generateStatsPdfHtml(data: PdfExportData, options: PdfExportOpti
     ${(stats?.nombreRelaxes || 0) > 0
       ? `— hors <b>${stats?.nombreRelaxes}</b> relaxe${(stats?.nombreRelaxes || 0) > 1 ? 's' : ''}`
       : ''}
+    ${(stats?.nombreORTC || 0) > 0
+      ? `— dont jugements sur renvoi après information : <b>${stats?.nombreORTC}</b> dossier${(stats?.nombreORTC || 0) > 1 ? 's' : ''} d'instruction`
+      : ''}
   </div>
 </div>`;
 

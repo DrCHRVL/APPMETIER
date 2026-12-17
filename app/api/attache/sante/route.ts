@@ -43,7 +43,6 @@ export async function GET(req: Request) {
 
     const configure = attacheEnabled()
     const status = configure ? await lireJson('/status') : null
-    const recoupements = status ? await lireJson('/recoupements') : null
 
     const keyring = (status?.keyring || {}) as { granted?: boolean, scopes?: string[] }
     const sante = verdictAttache({
@@ -55,22 +54,11 @@ export async function GET(req: Request) {
       claudeOk: Boolean((status?.claude as { ok?: boolean } | undefined)?.ok),
     })
 
-    // CE QU'IL CALCULE — sans intelligence artificielle, sans jeton, sans que
-    // rien ne quitte la machine. Ne dépend que des clés.
-    const dernier = (recoupements?.dernier || null) as
-      { calculeAt?: string, perimetre?: Record<string, number | string[]>, signaux?: number } | null
-
     return jsonResponse({
       sante,
+      // CE QU'IL CALCULE — sans intelligence artificielle, sans jeton, sans que
+      // rien ne quitte la machine. Ne dépend que des clés.
       calcule: {
-        recoupements: dernier
-          ? {
-            dernierAt: dernier.calculeAt,
-            signaux: dernier.signaux,
-            perimetre: dernier.perimetre,
-            enCours: Boolean(recoupements?.enCours),
-          }
-          : { dernierAt: null, enCours: Boolean(recoupements?.enCours) },
         piecesEnCache: piecesEnCache(),
       },
       // CE QU'IL RÉDIGE — les travaux confiés à Claude. Une authentification

@@ -1,4 +1,4 @@
-import { Bell, Search, Save, RefreshCw, Download, Link2 } from 'lucide-react';
+import { Bell, Search, Save, RefreshCw, Download } from 'lucide-react';
 import { useMultiSyncStatus } from '@/hooks/useMultiSyncStatus';
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
@@ -48,18 +48,6 @@ interface HeaderProps {
   /** Recherche globale : si fournie, la barre devient une omnibox (résultats
    *  de toute l'application). À défaut, simple filtre de la page courante. */
   globalSearch?: HeaderGlobalSearch;
-  /** Veille de recoupements : bouton discret, TOUJOURS présent dès que la
-   *  veille est fournie. Il fut un temps caché quand il n'y avait rien à
-   *  montrer ; c'était une impasse, puisque c'est le seul chemin vers la vue
-   *  d'ensemble — et donc vers la date du dernier chantier, l'onglet
-   *  « Écartés » et la relance manuelle. Sur un fonds neuf, plus rien ne
-   *  permettait de lancer le premier chantier. La pastille compte les signaux
-   *  jamais vus. */
-  recoupements?: {
-    total: number;
-    nouveaux: number;
-    onShow: () => void;
-  };
 }
 
 export const Header = ({
@@ -80,7 +68,6 @@ export const Header = ({
   isUpdating = false,
   minimal = false,
   globalSearch,
-  recoupements,
 }: HeaderProps) => {
   // Statut de synchronisation lu ICI, pas dans la page : l'indicateur change
   // toutes les quelques secondes, et quand il était passé en prop depuis la
@@ -291,41 +278,6 @@ export const Header = ({
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
                   <p>{isUpdating ? 'Application de la mise à jour...' : `${updateCommits} nouvelle${updateCommits > 1 ? 's' : ''} version${updateCommits > 1 ? 's' : ''} disponible${updateCommits > 1 ? 's' : ''}. Cliquer pour voir le détail.`}</p>
-                </TooltipContent>
-              </TooltipRoot>
-            </TooltipProvider>
-          )}
-
-          {/* Recoupements entre dossiers — signalement discret, jamais bloquant.
-              Toujours offert : sans rien à montrer, l'icône pâlit mais reste le
-              chemin vers la vue d'ensemble et la relance du chantier. */}
-          {!minimal && recoupements && (
-            <TooltipProvider>
-              <TooltipRoot>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={`relative h-8 w-8 p-0 rounded-lg hover:bg-gray-100 hover:text-gray-700 ${
-                      recoupements.total > 0 ? 'text-gray-500' : 'text-gray-300'
-                    }`}
-                    onClick={recoupements.onShow}
-                  >
-                    <Link2 className="h-4 w-4" />
-                    {recoupements.nouveaux > 0 && <AlertBadge count={recoupements.nouveaux} size="sm" />}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">
-                  <p>
-                    {recoupements.total > 0 ? (
-                      <>
-                        {recoupements.total} recoupement{recoupements.total > 1 ? 's' : ''} entre dossiers
-                        {recoupements.nouveaux > 0 ? ` — dont ${recoupements.nouveaux} jamais consulté${recoupements.nouveaux > 1 ? 's' : ''}` : ''}
-                      </>
-                    ) : (
-                      'Recoupements entre dossiers — rien de relevé pour l’instant. Ouvrir pour voir la date du dernier chantier, les signaux écartés, et le relancer.'
-                    )}
-                  </p>
                 </TooltipContent>
               </TooltipRoot>
             </TooltipProvider>

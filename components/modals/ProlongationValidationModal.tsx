@@ -20,6 +20,8 @@ interface ProlongationValidationModalProps {
   // Unité de la prolongation (peut différer de l'acte initial — ex: géoloc 15j puis prolongations 1 mois)
   prolongationDureeUnit?: 'jours' | 'mois';
   defaultProlongationDuree?: string;
+  /** Retire la demande en attente (refus / non-lieu à prolongation du JLD). */
+  onRetirer?: () => void;
 }
 
 export const ProlongationValidationModal = ({
@@ -33,6 +35,7 @@ export const ProlongationValidationModal = ({
   currentDateFin,
   prolongationDureeUnit = 'jours',
   defaultProlongationDuree,
+  onRetirer,
 }: ProlongationValidationModalProps) => {
   const defaultDuration = defaultProlongationDuree ?? (prolongationDureeUnit === 'mois' ? '1' : '30');
   const [date, setDate] = useState('');
@@ -105,6 +108,14 @@ export const ProlongationValidationModal = ({
     }
   };
 
+  const handleRetirer = () => {
+    if (!onRetirer) return;
+    if (!window.confirm("Retirer la demande de prolongation en attente ?\n\nÀ utiliser en cas de refus ou de non-lieu à prolongation du JLD : l'acte reprend son état sans prolongation.")) return;
+    onRetirer();
+    showToast('Demande de prolongation retirée', 'success');
+    onClose();
+  };
+
   const isMois = prolongationDureeUnit === 'mois';
 
   return (
@@ -175,6 +186,17 @@ export const ProlongationValidationModal = ({
           )}
 
           <DialogFooter>
+            {onRetirer && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="sm:mr-auto text-red-600 hover:text-red-700 hover:bg-red-50"
+                onClick={handleRetirer}
+                title="Refus ou non-lieu à prolongation du JLD : retire la demande en attente"
+              >
+                Retirer la demande
+              </Button>
+            )}
             <Button type="button" variant="outline" onClick={onClose}>
               Annuler
             </Button>

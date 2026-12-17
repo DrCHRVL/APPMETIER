@@ -185,6 +185,14 @@ export const GeolocSection = React.memo(({ enquete, onUpdate, isEditing }: Geolo
   // Prolongations géoloc : toujours 1 mois calendaire (quelle que soit la durée initiale 8j/15j)
   const GEOLOC_PROLONG_UNIT = 'mois' as const;
 
+  const handleRetirerProlongation = () => {
+    if (!onUpdate || !enquete || !validationGeolocId || !enquete.geolocalisations) return;
+    const updated = enquete.geolocalisations.map(a =>
+      a.id === validationGeolocId ? { ...a, ...ActeUtils.cancelPendingProlongation(a) } : a
+    );
+    onUpdate(enquete.id, { geolocalisations: updated });
+  };
+
   const handleValidateProlongation = (date: string, duration: string, dureeUnit?: 'jours' | 'mois') => {
     if (!onUpdate || !enquete || !validationGeolocId || !enquete.geolocalisations) return;
     const pUnit = dureeUnit || GEOLOC_PROLONG_UNIT;
@@ -686,6 +694,7 @@ export const GeolocSection = React.memo(({ enquete, onUpdate, isEditing }: Geolo
         isOpen={!!validationGeolocId}
         onClose={() => setValidationGeolocId(null)}
         onValidate={handleValidateProlongation}
+        onRetirer={handleRetirerProlongation}
         originalStartDate={enquete.geolocalisations?.find(g => g.id === validationGeolocId)?.dateDebut}
         originalDuration={enquete.geolocalisations?.find(g => g.id === validationGeolocId)?.duree}
         originalDureeUnit={enquete.geolocalisations?.find(g => g.id === validationGeolocId)?.dureeUnit || 'jours'}

@@ -315,11 +315,17 @@ export const AIRImportModal = ({
   };
 
   // Analyser la feuille sélectionnée - 🆕 VERSION AMÉLIORÉE
+  // On dépend aussi de `workbook` : sans cela, charger un 2e fichier dont la
+  // feuille cible porte le même nom (les fichiers AIR ont toujours une feuille
+  // « Bases ») ne relance pas l'analyse et l'UI resterait sur l'ancien fichier.
+  // parseSelectedSheet est volontairement hors deps (recréée à chaque rendu,
+  // elle ferait tourner l'effet en boucle).
   useEffect(() => {
     if (workbook && selectedSheet) {
       parseSelectedSheet(workbook, selectedSheet);
     }
-  }, [selectedSheet]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workbook, selectedSheet]);
 
   const parseSelectedSheet = async (wb: XLSX.WorkBook, sheetName: string) => {
     try {
