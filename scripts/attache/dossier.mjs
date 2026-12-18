@@ -928,10 +928,17 @@ export function diagnostiquerAffichage(keys, numero) {
  *  - délais : ancienneté du dossier, durée cumulée de chaque acte
  *    (initiale + prolongations) et ancienneté des attentes JLD ;
  *  - cohérence : actes expirés encore « en_cours », demandes JLD qui
- *    traînent, actes sans document justificatif ;
+ *    traînent, actes sans document justificatif, demandes de prolongation
+ *    non clôturées (donnée à nettoyer) ;
  *  - éparpillement : nombre de cibles/lignes/objets distincts rapporté au
  *    nombre de mis en cause et à la durée — signal de dispersion ;
  *  - cadence des comptes-rendus (rythme de compte-rendu des enquêteurs).
+ * `attenteJldJours` : renseigné SEULEMENT pour un acte au statut
+ * prolongation_pending / autorisation_pending — jours calendaires écoulés
+ * depuis la demande en attente (prolongationRequestedAt / autorisationRequestedAt,
+ * dates UTC comme verifier_completude). null pour tout autre statut : ces
+ * horodatages restent sur l'acte après la décision du JLD et ne prouvent
+ * aucune attente.
  * `cadre` distingue préliminaire (délais TSE serrés) et instruction.
  */
 export function diagnostiquerDossier(keys, numero) {
@@ -951,6 +958,17 @@ export function diagnostiquerDossier(keys, numero) {
     return total
   }
 
+  const aujourdhui = Date.parse(new Date(now).toISOString().slice(0, 10))
+  const joursCalendairesDepuis = (iso) => {
+    const t = Date.parse(String(iso || '').slice(0, 10))
+    return Number.isFinite(t) ? Math.round((aujourdhui - t) / 86_400_000) : null
+  }
+  // Seul le STATUT dit qu'un acte attend le JLD.
+  const attenteJld = (a) =>
+    a.statut === 'prolongation_pending' ? joursCalendairesDepuis(a.prolongationRequestedAt)
+      : a.statut === 'autorisation_pending' ? joursCalendairesDepuis(a.autorisationRequestedAt)
+      : null
+
   const actes = []
   const collect = (kind, list, labelOf) => {
     for (const a of list || []) {
@@ -962,8 +980,11 @@ export function diagnostiquerDossier(keys, numero) {
         nbProlongations: (a.prolongationsHistory || []).length,
         dateDebut: a.dateDebut || null, dateFin: a.dateFin || null,
         expire: fin ? jours(fin) : null, // >0 = dépassé de N jours ; <0 = dans N jours
-        attenteJldJours: a.prolongationRequestedAt ? jours(Date.parse(a.prolongationRequestedAt))
-          : a.autorisationRequestedAt ? jours(Date.parse(a.autorisationRequestedAt)) : null,
+        attenteJldJours: attenteJld(a),
+        // Marqueurs d'une demande de prolongation ouverte, effacés quand le
+        // JLD statue ou que la demande est retirée : restés sur un acte qui
+        // n'est plus en attente, c'est une donnée à nettoyer.
+        demandeNonCloturee: a.statut !== 'prolongation_pending' && !!(a.prolongationData || a.prolongationRequest),
       })
     }
   }
@@ -979,6 +1000,9 @@ export function diagnostiquerDossier(keys, numero) {
     }
     if (a.attenteJldJours != null && a.attenteJldJours > 15) {
       incoherences.push(`${a.kind} « ${a.label} » : en attente JLD depuis ${a.attenteJldJours} j`)
+    }
+    if (a.demandeNonCloturee) {
+      incoherences.push(`${a.kind} « ${a.label} » : donnée à nettoyer : demande JLD non clôturée sur un acte « ${a.statut} » (ce n'est pas une attente JLD)`)
     }
   }
 

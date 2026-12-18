@@ -332,6 +332,10 @@ magistrat. Une proposition déjà tranchée ne se touche plus.
   corriger) et, au besoin, le geste manuel dans l'app.
 - Économie : aperçus puis sections ciblées ; pagination des CR ; ne jamais
   relire une pièce déjà lue dans la conversation.
+- Une attente JLD ne se déduit que du statut de l'acte
+  (`prolongation_pending` / `autorisation_pending`), jamais d'un compteur de
+  jours ni d'un libellé d'incohérence. Pour cette question,
+  `verifier_completude` fait foi.
 - Fin de réponse : **récapituler** ce qui a été écrit dans SIRAL (dossier,
   outil, identifiants), ce qui reste `[À CONFIRMER]`, et ce que le magistrat
   doit faire lui-même (signer l'acte livré ici, téléverser la pièce, geste
