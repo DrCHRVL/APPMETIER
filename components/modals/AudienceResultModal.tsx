@@ -704,7 +704,10 @@ export const AudienceResultModal = ({
                         <option value="COPJ">COPJ</option>
                         <option value="OI">OI</option>
                         <option value="CDD">CDD</option>
-                        <option value="ORTC">TC sur renvoi (ORTC)</option>
+                        {/* ORTC : propre aux dossiers d'instruction (renvoi après information). */}
+                        {(defaultTypeAudience === 'ORTC' || condamnation.typeAudience === 'ORTC') && (
+                          <option value="ORTC">TC sur renvoi (ORTC)</option>
+                        )}
                       </select>
                     </div>
                     <div className="flex items-center space-x-2">

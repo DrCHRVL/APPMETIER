@@ -196,6 +196,12 @@ function appliquerPersonne(base, dictee, ctx) {
   const p = Object.fromEntries(Object.entries(dictee || {}).filter(([, v]) => v !== undefined && v !== null && v !== ''))
   const x = { ...base }
   if (p.orientation !== undefined) x.typeAudience = orientationDe(p.orientation, nom)
+  // ORTC = jugement sur renvoi après INFORMATION : propre aux dossiers
+  // d'instruction (instru_enregistrer_audience). Sur une enquête, il gonflerait
+  // « dont sur renvoi » sans aucun dossier d'instruction derrière.
+  if (p.orientation !== undefined && x.typeAudience === 'ORTC' && ctx.orientationParDefaut !== 'ORTC') {
+    throw new Error(`${nom} : ORTC (renvoi après information) ne s'applique qu'à un dossier d'instruction — utiliser instru_enregistrer_audience, ou choisir CRPC, CI, COPJ, CDD ou OI`)
+  }
   if (p.defere !== undefined) x.defere = Boolean(p.defere)
   if (p.dateDefere !== undefined) x.dateDefere = isoDate(p.dateDefere, `dateDefere (${nom})`)
   if (p.dateRenvoi !== undefined) x.dateAudiencePending = isoDate(p.dateRenvoi, `dateRenvoi (${nom})`)
@@ -250,7 +256,7 @@ function appliquerPersonne(base, dictee, ctx) {
   } else {
     if (!x.typeAudience && ctx.orientationParDefaut) x.typeAudience = ctx.orientationParDefaut
     if (!x.typeAudience) {
-      throw new Error(`${nom} : orientation requise (CRPC, CI, COPJ, CDD ou OI) — la fenêtre de l'app l'exige pour toute personne jugée`)
+      throw new Error(`${nom} : orientation requise (CRPC, CI, COPJ, CDD, OI ou ORTC sur un dossier d'instruction) — la fenêtre de l'app l'exige pour toute personne jugée`)
     }
     if (statut === 'relaxe') {
       Object.assign(x, { peinePrison: 0, sursisProbatoire: 0, sursisSimple: 0, peineAmende: 0, interdictionParaitre: false, interdictionGerer: false })
@@ -622,10 +628,10 @@ export async function enregistrerAudienceInstruction(keys, a = {}) {
     const ctxId = d.contentieuxId || 'instructions'
     const joursAvant = d.resultatAudience?.joursAudience
     sortie = composerResultat(a, vue, d.resultatAudience || null, ctxId, { orientationParDefaut: 'ORTC' })
-    // Durée de l'audience sur renvoi : dite, sinon celle déjà saisie ; 1 jour
-    // (le cas courant) n'est pas stocké.
+    // Durée de l'audience sur renvoi : dite, sinon celle déjà saisie (sauf
+    // réécriture complète `remplacer`) ; 1 jour (le cas courant) n'est pas stocké.
     const jours = a.joursAudience !== undefined && a.joursAudience !== null && a.joursAudience !== ''
-      ? Number(a.joursAudience) : joursAvant
+      ? Number(a.joursAudience) : (a.remplacer === true ? undefined : joursAvant)
     if (jours !== undefined && (!Number.isInteger(jours) || jours < 1)) {
       throw new Error(`joursAudience : nombre entier de jours d'audience attendu, 1 au moins (reçu « ${a.joursAudience} »)`)
     }

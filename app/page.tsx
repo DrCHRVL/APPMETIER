@@ -1528,6 +1528,13 @@ function AppContent() {
     () => instructions.filter(d => !d.archived).length,
     [instructions]
   );
+  // Référence stable : AudienceStats / GeneralStats en dépendent dans des
+  // effets coûteux (stats annuelles + 12 mois) — un .filter() inline les
+  // relançait à chaque rendu de la page racine.
+  const instructionsDuContentieux = useMemo(
+    () => instructions.filter(d => (d.contentieuxId || '') === currentContentieuxId),
+    [instructions, currentContentieuxId]
+  );
 
   // ── Recherche GLOBALE (omnibox du header) ──
   // Index de ce qui est déjà en mémoire — aucune lecture supplémentaire :
@@ -2064,7 +2071,7 @@ return (
             <StatsPage
               enquetes={enquetes}
               contentieuxId={currentContentieuxId}
-              instructions={instructions.filter(d => (d.contentieuxId || '') === currentContentieuxId)}
+              instructions={instructionsDuContentieux}
             />
           )}
 

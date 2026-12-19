@@ -1163,9 +1163,11 @@ export async function acterProlongation(keys, { numero, acteId, mode, duree, dur
     // validée : étendre la date de fin et historiser
     const d = Number(duree)
     if (!Number.isFinite(d) || d <= 0) throw new Error('Durée de prolongation invalide')
-    const from = a.dateFin ? new Date(a.dateFin + 'T00:00:00') : new Date()
-    if (unit === 'mois') from.setMonth(from.getMonth() + d)
-    else from.setDate(from.getDate() + d)
+    // Calcul en UTC de bout en bout : lu en heure locale puis réécrit par
+    // toISOString(), un fuseau à l'est d'UTC (Europe/Paris) perdait un jour.
+    const from = a.dateFin ? new Date(a.dateFin.slice(0, 10) + 'T00:00:00Z') : new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z')
+    if (unit === 'mois') from.setUTCMonth(from.getUTCMonth() + d)
+    else from.setUTCDate(from.getUTCDate() + d)
     a.prolongationsHistory = a.prolongationsHistory || []
     a.prolongationsHistory.push({
       date: new Date().toISOString().slice(0, 10),
