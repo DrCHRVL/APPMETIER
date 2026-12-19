@@ -297,7 +297,6 @@ import {
   normalizeMecName as normalizeMecNameCore,
   mecSortedKey as mecSortedKeyCore,
   sameMecPerson as sameMecPersonCore,
-  sameMecPersonTokens as sameMecPersonTokensCore,
 } from '@/lib/recoupements/nomsCore.mjs';
 
 /** Nom réduit à sa forme comparable : minuscules, sans accents, ponctuation
@@ -317,12 +316,6 @@ export function mecSortedKey(name: string): string {
  *  nom partiel — à réserver aux contextes sans ambiguïté). */
 export function sameMecPerson(a: string, b: string, opts?: { allowSubset?: boolean }): boolean {
   return sameMecPersonCore(a, b, opts);
-}
-
-/** Même règle, pour des noms DÉJÀ normalisés et découpés — pour qui compare
- *  des dizaines de milliers de paires. */
-export function sameMecPersonTokens(ta: string[], tb: string[], opts?: { allowSubset?: boolean }): boolean {
-  return sameMecPersonTokensCore(ta, tb, opts);
 }
 
 // ──────────────────────────────────────────────

@@ -92,6 +92,22 @@ const cmp = comparatifAnneePrecedente(resultats, enquetes, 2026, new Date('2026-
 check('comparatif N-1 : condamnations avec renvoi, procédures terminées sans',
   [cmp.condamnations.annee, cmp.proceduresTerminees.annee], [3, 1])
 
+// Ancien résultat d'instruction saisi avec les défauts d'avant ORTC (« CI »,
+// déféré) ou CRPC sur renvoi art. 180-1 : toujours un jugement sur renvoi,
+// jamais une orientation ni un défèrement.
+const dossiersAnciens = [{
+  id: 600, contentieuxId: 'crimorg', numeroInstruction: '7/24/02', misEnExamen: [],
+  resultatAudience: {
+    enqueteId: 600, dateAudience: '2026-06-01', nombreDeferes: 2,
+    condamnations: [peine('A', 24, { typeAudience: 'CI', defere: true }), peine('B', 12, { typeAudience: 'CRPC-Def', defere: true })],
+    confiscations: {},
+  },
+}]
+const sAnciens = statsAudienceAnnee(avecResultatsInstruction(resultats, dossiersAnciens), enquetes, 2026)
+check('ancien renvoi typé CI/CRPC : orientations et défèrements inchangés, compté ORTC',
+  [totalOrientations(sAnciens), sAnciens.nombreDeferements, sAnciens.nombreORTC, sAnciens.nombreCondamnations],
+  [totalOrientations(sEnquetes), sEnquetes.nombreDeferements, 1, 3])
+
 // Rattachement à l'enquête d'origine
 check('lien saisi : explicite',
   enqueteOrigineDuDossier({ enquetePreliminaireId: 2, misEnExamen: [] }, enquetes).mode, 'explicite')

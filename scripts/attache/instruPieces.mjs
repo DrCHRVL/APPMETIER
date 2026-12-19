@@ -10,29 +10,25 @@
  * chemin `DML/<nom>`, suffixe _1, _2… en cas d'homonyme, jamais d'écrasement.
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import { attacheTj, tjDataDir, readVault, listDocsMeta, writeDocBlob, docServerKey, withFileLock } from './store.mjs'
-import { decryptJson, encryptDocBlob } from './crypto.mjs'
+import { attacheTj, listDocsMeta, writeDocBlob, docServerKey, withFileLock } from './store.mjs'
+import { encryptDocBlob } from './crypto.mjs'
+import { allInstructionDossiers } from './instru.mjs'
 
 const MAX_OCTETS = 10 * 1024 * 1024
 const EXTENSIONS = ['.pdf', '.doc', '.docx', '.odt']
 
 const normNum = (v) => String(v ?? '').trim().replace(/\s+/g, '')
 
-/** Numéro sous lequel l'application range les pièces du dossier (n° d'instruction, à défaut de parquet). */
+/**
+ * Numéro sous lequel l'application range les pièces du dossier (n° d'instruction,
+ * à défaut de parquet). Même périmètre que le reste du module instruction :
+ * coffres du magistrat et de son groupe, fusionnés par id, suppressions appliquées.
+ */
 function numeroDocsInstruction(keys, numero) {
   const w = normNum(numero)
-  const dir = tjDataDir(attacheTj(), 'vaults')
-  const noms = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.startsWith('instructions-') && f.endsWith('.json')) : []
   const trouves = new Map()
-  for (const f of noms) {
-    const env = readVault(attacheTj(), f.slice(0, -'.json'.length))
-    if (!env) continue
-    let payload
-    try { payload = decryptJson(keys.global, env) } catch { continue }
-    for (const d of payload?.dossiers || []) {
-      if (normNum(d.numeroInstruction) === w || normNum(d.numeroParquet) === w) trouves.set(d.id, d.numeroInstruction || d.numeroParquet)
-    }
+  for (const d of allInstructionDossiers(keys)) {
+    if (normNum(d.numeroInstruction) === w || normNum(d.numeroParquet) === w) trouves.set(d.id, d.numeroInstruction || d.numeroParquet)
   }
   if (!trouves.size) throw new Error(`Dossier d'instruction ${numero} introuvable — voir instru_lister`)
   if (trouves.size > 1) throw new Error(`Numéro ${numero} ambigu : ${trouves.size} dossiers d'instruction distincts — préciser le n° d'instruction`)
@@ -62,13 +58,12 @@ export async function joindreDocumentInstruction(keys, { numero, nomFichier, con
   const numeroDocs = numeroDocsInstruction(keys, numero)
   const cle = docServerKey(numeroDocs)
   return withFileLock(`docs:${cle}`, () => {
-    const base = nomSur(nom)
+    // Radical et extension assainis à part : un nom long ne perd pas son
+    // extension (déjà validée) à la troncature à 120 caractères.
+    const radical = nomSur(nom.slice(0, -ext.length)).slice(0, 120 - ext.length)
     const existants = new Set(listDocsMeta(attacheTj(), cle).map((d) => d.rel))
-    let rel = `DML/${base}`
-    for (let i = 1; existants.has(rel); i++) {
-      const dot = base.lastIndexOf('.')
-      rel = `DML/${base.slice(0, dot)}_${i}${base.slice(dot)}`
-    }
+    let rel = `DML/${radical}${ext}`
+    for (let i = 1; existants.has(rel); i++) rel = `DML/${radical}_${i}${ext}`
     const sha = crypto.createHash('sha256').update(octets).digest('hex')
     const entry = writeDocBlob(attacheTj(), cle, rel, encryptDocBlob(keys.global, octets), {
       savedBy: keys.grantedBy || 'admin', category: 'DML', originalName: nom, sha,

@@ -494,6 +494,7 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
       (inf?.natinfCode ? natinfEntry(inf.natinfCode) : null)
       || { code: inf?.natinfCode || '', libelle: inf?.qualification || '', theme: undefined },
     )
+    const topCategories = topCategoriesInstruction(dossiersInstruction, categorieDe)
     const cabinets = Object.entries(s.ageMoyenClotureParCabinet)
       .sort(([, a], [, b]) => a.agePondereParMexJours - b.agePondereParMexJours)
     instruction = [
@@ -548,9 +549,9 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
         detail: { 'Détenu': s.nbDetenus, ARSE: s.nbARSE, 'Contrôle judiciaire': s.nbCJ, Libre: s.nbLibres },
         regle: 'Camembert de l\'écran : mêmes nombres que la carte « Mis en examen ».',
       }),
-      carte('Principales catégories d\'infraction', topCategoriesInstruction(dossiersInstruction, categorieDe).length, {
+      carte('Principales catégories d\'infraction', topCategories.length, {
         sousTitre: 'Top 8 — catégories NATINF des MEX (dossiers actifs)',
-        detail: Object.fromEntries(topCategoriesInstruction(dossiersInstruction, categorieDe)),
+        detail: Object.fromEntries(topCategories),
         regle: 'Chefs de mise en examen des dossiers actifs, rangés dans les catégories NATINF de la page (taxonomie Mémento) ; un dossier compte une fois par catégorie qu\'il touche.',
       }),
       carte('Délai moyen de clôture par cabinet', cabinets.length, {
