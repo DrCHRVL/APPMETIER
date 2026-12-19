@@ -186,10 +186,9 @@ export const GeolocSection = React.memo(({ enquete, onUpdate, isEditing }: Geolo
   const GEOLOC_PROLONG_UNIT = 'mois' as const;
 
   const handleRetirerProlongation = () => {
-    if (!onUpdate || !enquete || !validationGeolocId || !enquete.geolocalisations) return;
-    const updated = enquete.geolocalisations.map(a =>
-      a.id === validationGeolocId ? { ...a, ...ActeUtils.cancelPendingProlongation(a) } : a
-    );
+    if (!onUpdate || !enquete || !validationGeolocId) return false;
+    const updated = ActeUtils.cancelPendingInList(enquete.geolocalisations, validationGeolocId);
+    if (!updated) return false;
     onUpdate(enquete.id, { geolocalisations: updated });
   };
 

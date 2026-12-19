@@ -1,7 +1,7 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, useEffect, useMemo, FormEvent } from 'react';
 import { Label } from '../ui/label';
 import { DateUtils } from '@/utils/dateUtils';
 import { useToast } from '@/contexts/ToastContext';
@@ -20,8 +20,9 @@ interface ProlongationValidationModalProps {
   // Unité de la prolongation (peut différer de l'acte initial — ex: géoloc 15j puis prolongations 1 mois)
   prolongationDureeUnit?: 'jours' | 'mois';
   defaultProlongationDuree?: string;
-  /** Retire la demande en attente (refus / non-lieu à prolongation du JLD). */
-  onRetirer?: () => void;
+  /** Retire la demande en attente (refus / non-lieu à prolongation du JLD).
+   *  `false` = rien n'a pu être retiré (acte introuvable) : pas de toast de succès. */
+  onRetirer?: () => boolean | void;
 }
 
 export const ProlongationValidationModal = ({
@@ -40,17 +41,14 @@ export const ProlongationValidationModal = ({
   const defaultDuration = defaultProlongationDuree ?? (prolongationDureeUnit === 'mois' ? '1' : '30');
   const [date, setDate] = useState('');
   const [duration, setDuration] = useState(defaultDuration);
-  const [calculatedEndDate, setCalculatedEndDate] = useState<string | null>(null);
-  const [dateError, setDateError] = useState<string | null>(null);
   const { showToast } = useToast();
 
   useEffect(() => {
     if (isOpen) {
-      const today = new Date().toISOString().split('T')[0];
-      setDate(today);
+      // Date LOCALE du jour (toISOString donnerait la veille entre minuit et 1 h/2 h).
+      const now = new Date();
+      setDate(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`);
       setDuration(defaultDuration);
-      setCalculatedEndDate(null);
-      setDateError(null);
     }
   }, [isOpen, defaultDuration]);
 
@@ -68,30 +66,21 @@ export const ProlongationValidationModal = ({
   // bloquée (l'utilisateur doit antidater dans la fenêtre). Pour prolonger un acte
   // échu, il faut donc antidater l'autorisation au plus tard à sa date de fin.
   const refStartDate = poseDate || originalStartDate;
-  useEffect(() => {
-    if (!date) {
-      setDateError(null);
-      return;
-    }
+  const dateError = useMemo(() => {
+    if (!date) return null;
     if (initialEndDate && DateUtils.isAfter(date, initialEndDate)) {
-      setDateError(
-        `La date de prolongation ne peut pas être postérieure à la date de fin de l'acte (${DateUtils.formatDate(initialEndDate)}). Antidatez la prolongation dans la fenêtre de validité.`
-      );
-    } else if (refStartDate && DateUtils.isAfter(refStartDate, date)) {
-      setDateError(
-        `La date de prolongation ne peut pas être antérieure au début de l'acte (${DateUtils.formatDate(refStartDate)}).`
-      );
-    } else {
-      setDateError(null);
+      return `La date de prolongation ne peut pas être postérieure à la date de fin de l'acte (${DateUtils.formatDate(initialEndDate)}). Antidatez la prolongation dans la fenêtre de validité.`;
     }
+    if (refStartDate && DateUtils.isAfter(refStartDate, date)) {
+      return `La date de prolongation ne peut pas être antérieure au début de l'acte (${DateUtils.formatDate(refStartDate)}).`;
+    }
+    return null;
   }, [date, initialEndDate, refStartDate]);
 
-  useEffect(() => {
-    if (initialEndDate && duration) {
-      const endDate = DateUtils.calculateEndDateWithUnit(initialEndDate, duration, prolongationDureeUnit);
-      setCalculatedEndDate(endDate);
-    }
-  }, [duration, initialEndDate, prolongationDureeUnit]);
+  const calculatedEndDate = useMemo(
+    () => (initialEndDate && duration ? DateUtils.calculateEndDateWithUnit(initialEndDate, duration, prolongationDureeUnit) : null),
+    [duration, initialEndDate, prolongationDureeUnit]
+  );
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -111,7 +100,10 @@ export const ProlongationValidationModal = ({
   const handleRetirer = () => {
     if (!onRetirer) return;
     if (!window.confirm("Retirer la demande de prolongation en attente ?\n\nÀ utiliser en cas de refus ou de non-lieu à prolongation du JLD : l'acte reprend son état sans prolongation.")) return;
-    onRetirer();
+    if (onRetirer() === false) {
+      showToast('Demande introuvable — rien n\'a été retiré', 'error');
+      return;
+    }
     showToast('Demande de prolongation retirée', 'success');
     onClose();
   };

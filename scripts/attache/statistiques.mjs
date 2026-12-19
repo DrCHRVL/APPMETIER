@@ -155,6 +155,30 @@ export function donneesContentieux(keys) {
   }
 }
 
+/**
+ * Dossiers d'instruction du contentieux (fusionnés comme dans l'app) et
+ * population des RÉSULTATS D'AUDIENCE : résultats des enquêtes + jugements
+ * sur renvoi. Un module instruction absent rend simplement une liste vide ;
+ * une VRAIE erreur n'est pas avalée en silence : elle est consignée dans
+ * `sources.instruction`, sans quoi les condamnations et peines sur renvoi
+ * disparaîtraient des agrégats sans le moindre signal.
+ */
+export function populationAudienceAvecInstruction(keys, resultats, sources) {
+  let dossiersInstruction = []
+  try {
+    dossiersInstruction = dossiersInstructionFusionnes(keys, attacheContentieux())
+  } catch (e) {
+    console.error('[stats] dossiers d\'instruction illisibles :', e)
+    if (sources) {
+      sources.instruction = {
+        erreur: String(e?.message || e),
+        note: 'Dossiers d\'instruction illisibles : les jugements sur renvoi et la section instruction manquent dans ces chiffres.',
+      }
+    }
+  }
+  return { dossiersInstruction, populationAudience: avecResultatsInstruction(resultats, dossiersInstruction) }
+}
+
 const resultatDe = (resultats, enqueteId) => resultats.find((r) => r.enqueteId === enqueteId && !r.isDirectResult)
 
 // ── Infractions d'une enquête → catégories (miroir useInfractionNatinf + nataff) ──
@@ -323,9 +347,7 @@ export function bilanStatistiques(keys, { du: duBrut, au: auBrut } = {}) {
   const zeroParMois = () => Object.fromEntries(mois.map((m) => [m, 0]))
   // Dossiers d'instruction du contentieux (fusionnés comme dans l'app) : leurs
   // jugements sur renvoi entrent dans les agrégats d'AUDIENCE seulement.
-  let dossiersInstruction = []
-  try { dossiersInstruction = dossiersInstructionFusionnes(keys, attacheContentieux()) } catch { /* module instruction absent */ }
-  const populationAudience = avecResultatsInstruction(resultats, dossiersInstruction)
+  const { dossiersInstruction, populationAudience } = populationAudienceAvecInstruction(keys, resultats, sources)
 
   // ── Procédures terminées (enquêtes archivées jugées dans la période + directes)
   const terminees = []
@@ -507,31 +529,28 @@ export function bilanStatistiques(keys, { du: duBrut, au: auBrut } = {}) {
   // Mêmes agrégats que l'onglet « Statistiques instruction » de l'app
   // (lib/stats/instructionCore.mjs).
   let instruction = null
-  try {
-    const dossiers = dossiersInstruction
-    if (dossiers.length) {
-      const st = computeInstructionStats(dossiers)
-      instruction = {
-        nbDossiers: st.nbDossiers,
-        actifs: st.nbDossiersActifs,
-        archives: st.nbDossiersArchives,
-        auReglement: st.nbDossiersAuReglement,
-        misEnExamen: st.nbMisEnExamen,
-        detenus: st.nbDetenus,
-        controleJudiciaire: st.nbCJ,
-        arse: st.nbARSE,
-        libres: st.nbLibres,
-        ageMoyenDossiersActifsJours: Math.round(st.ageMoyenDossiersActifs),
-        ageMaxDossierActifJours: Math.round(st.ageMaxDossierActif),
-        dmlTotal: st.nbDmlTotal,
-        dmlEnAttente: st.nbDmlEnAttente,
-        cotesTotal: st.cotesTotal,
-        dossiersARegler: st.dossiersARegler,
-        delaiClotureParCabinet: st.ageMoyenClotureParCabinet,
-        note: 'Photographie du stock ACTUEL — mêmes chiffres que l\'onglet « Statistiques instruction » (stats_ecran). Les dossiers se détaillent avec instru_lister / lire_dossier.',
-      }
+  if (dossiersInstruction.length) {
+    const st = computeInstructionStats(dossiersInstruction)
+    instruction = {
+      nbDossiers: st.nbDossiers,
+      actifs: st.nbDossiersActifs,
+      archives: st.nbDossiersArchives,
+      auReglement: st.nbDossiersAuReglement,
+      misEnExamen: st.nbMisEnExamen,
+      detenus: st.nbDetenus,
+      controleJudiciaire: st.nbCJ,
+      arse: st.nbARSE,
+      libres: st.nbLibres,
+      ageMoyenDossiersActifsJours: Math.round(st.ageMoyenDossiersActifs),
+      ageMaxDossierActifJours: Math.round(st.ageMaxDossierActif),
+      dmlTotal: st.nbDmlTotal,
+      dmlEnAttente: st.nbDmlEnAttente,
+      cotesTotal: st.cotesTotal,
+      dossiersARegler: st.dossiersARegler,
+      delaiClotureParCabinet: st.ageMoyenClotureParCabinet,
+      note: 'Photographie du stock ACTUEL — mêmes chiffres que l\'onglet « Statistiques instruction » (stats_ecran). Les dossiers se détaillent avec instru_lister / lire_dossier.',
     }
-  } catch { /* module instruction absent : section omise */ }
+  }
 
   // ── Comparatif : même période un an plus tôt
   const duPrec = unAnAvant(du); const auPrec = unAnAvant(au)

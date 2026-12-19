@@ -2424,15 +2424,13 @@ return (
               }
             }}
             onRetirer={() => {
-              if (!selectedActe || !selectedActe.enqueteId) return;
+              if (!selectedActe || !selectedActe.enqueteId) return false;
               const enquete = enquetes.find(e => e.id === selectedActe.enqueteId);
-              if (!enquete) return;
+              if (!enquete) return false;
               const key = selectedActe.type === 'acte' ? 'actes' : selectedActe.type === 'ecoute' ? 'ecoutes' : 'geolocalisations';
-              handleUpdateEnquete(enquete.id, {
-                [key]: (enquete[key] as Array<{ id: number; dateFin?: string }> | undefined)?.map(a =>
-                  a.id === selectedActe.id ? { ...a, ...ActeUtils.cancelPendingProlongation(a) } : a
-                )
-              });
+              const updated = ActeUtils.cancelPendingInList(enquete[key] as Array<{ id: number; dateFin?: string }> | undefined, selectedActe.id);
+              if (!updated) return false;
+              handleUpdateEnquete(enquete.id, { [key]: updated });
               setSelectedActe(null);
             }}
             originalStartDate={

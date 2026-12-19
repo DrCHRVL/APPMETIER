@@ -13,7 +13,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { attacheTj, tjDataDir, readVault, listDocsMeta, docServerKey } from './store.mjs'
 import { decryptJson } from './crypto.mjs'
-import { resumeResultat } from './audience.mjs'
+import { resumeResultat } from './audienceResume.mjs'
 
 function stripHtml(s) {
   return String(s || '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')
@@ -90,9 +90,22 @@ function dossierTime(d) {
  * le nombre de copies.
  */
 function loadAllDossiers(keys) {
+  return fusionnerCoffres(instructionVaultsDuGroupe(keys)).vivants
+}
+
+/**
+ * Fusion de coffres d'instruction déjà lus (`{ name, payload }`) : union par
+ * id, la copie la plus récente gagne, puis les tombstones écartent les
+ * dossiers supprimés. Partagée par les lectures (loadAllDossiers) et les
+ * écritures (instruEcriture), pour que l'attaché n'écrive jamais dans un
+ * dossier qu'il ne lit pas — un dossier supprimé, ou la copie périmée d'un
+ * dossier renuméroté.
+ * Rend `vivants` (avec `_proprietaire`) et `supprimes` (tombstones gagnants).
+ */
+export function fusionnerCoffres(vaults) {
   const byId = new Map()
   const tombById = new Map()
-  for (const { name, payload } of instructionVaultsDuGroupe(keys)) {
+  for (const { name, payload } of vaults) {
     const proprietaire = name.slice('instructions-'.length)
     for (const d of payload?.dossiers || []) {
       if (!d || typeof d.id !== 'number') continue
@@ -105,10 +118,14 @@ function loadAllDossiers(keys) {
       if (!prev || Date.parse(t.deletedAt) > Date.parse(prev.deletedAt)) tombById.set(t.id, t)
     }
   }
-  return [...byId.values()].filter((d) => {
+  const vivants = []
+  const supprimes = []
+  for (const d of byId.values()) {
     const t = tombById.get(d.id)
-    return !(t && dossierTime(d) <= Date.parse(t.deletedAt))
-  })
+    if (t && dossierTime(d) <= Date.parse(t.deletedAt)) supprimes.push(d)
+    else vivants.push(d)
+  }
+  return { vivants, supprimes }
 }
 
 function matchNumero(d, numero) {

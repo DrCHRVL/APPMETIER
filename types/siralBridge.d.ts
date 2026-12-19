@@ -259,13 +259,6 @@ interface SiralBridgeApi {
    *  serveur. Jamais d'écrasement (homonymes rendus dans `conflits`). */
   rekeyDocuments: (fromNumero: string, toNumero: string) => Promise<{ deplacees: number; conflits: string[] }>;
 
-  /** Transfère une pièce vers un AUTRE dossier (pièce mal classée) — même
-   *  chemin dans le dossier cible, jumeau markdown compris. Refuse d'écraser.
-   *  Rend l'entrée d'index de la pièce déplacée. */
-  transferDocument: (fromNumero: string, rel: string, toNumero: string) => Promise<{
-    rel: string; size: number; savedAt: string; originalName?: string;
-  }>;
-
   // Documents : octets déchiffrés (base64) et texte extrait d'un PDF —
   // utilisés par la recherche dans les documents et les aperçus.
   readDocumentData: (enqueteNumero: string, cheminRelatif: string) => Promise<string | null>;

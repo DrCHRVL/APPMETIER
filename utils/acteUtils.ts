@@ -330,6 +330,19 @@ export const ActeUtils = {
     prolongationRequest: undefined,
   }),
 
+  /**
+   * Même retrait, appliqué à l'acte `id` d'une liste (actes, écoutes ou
+   * géolocalisations). `null` si l'acte n'y figure pas : rien à retirer.
+   */
+  cancelPendingInList: <T extends { id: number; dateFin?: string }>(
+    list: T[] | undefined,
+    id: number,
+    now: Date = new Date()
+  ): T[] | null => {
+    if (!list || !list.some(a => a.id === id)) return null;
+    return list.map(a => (a.id === id ? { ...a, ...ActeUtils.cancelPendingProlongation(a, now) } : a));
+  },
+
   setPendingProlongation: (
     acte: Acte,
     prolongationDate: string,
