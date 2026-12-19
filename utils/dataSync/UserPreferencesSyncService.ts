@@ -36,9 +36,20 @@ function isAvailable(): boolean {
     && !!window.siralBridge?.globalSync_pushUserPreferences;
 }
 
+/**
+ * Retire les champs de fonctionnalités supprimées (`recoupements` : acks du
+ * moteur de recoupements, retiré). Sans ce tri, chaque écriture (`...current`)
+ * les recopiait et les repoussait au serveur indéfiniment.
+ */
+function sansVestiges(f: UserPreferencesFile | null): UserPreferencesFile | null {
+  if (!f || !('recoupements' in f)) return f;
+  const { recoupements: _retire, ...reste } = f as UserPreferencesFile & { recoupements?: unknown };
+  return reste as UserPreferencesFile;
+}
+
 async function pullServer(username: string): Promise<UserPreferencesFile | null> {
   if (!window.siralBridge?.globalSync_pullUserPreferences) return null;
-  return (await window.siralBridge.globalSync_pullUserPreferences(username)) || null;
+  return sansVestiges((await window.siralBridge.globalSync_pullUserPreferences(username)) || null);
 }
 
 async function pushServer(username: string, payload: UserPreferencesFile): Promise<boolean> {
@@ -48,7 +59,7 @@ async function pushServer(username: string, payload: UserPreferencesFile): Promi
 
 async function readLocal(username: string): Promise<UserPreferencesFile | null> {
   const raw = await SiralBridge.getData<UserPreferencesFile | null>(localKey(username), null);
-  return raw || null;
+  return sansVestiges(raw || null);
 }
 
 async function writeLocal(username: string, data: UserPreferencesFile): Promise<void> {

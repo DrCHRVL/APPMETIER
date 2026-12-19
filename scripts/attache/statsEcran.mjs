@@ -23,10 +23,9 @@
  * l'écran obtient de ses hooks React (NATINF, tags d'infraction, services) et
  * la mise en forme des cartes.
  */
-import { donneesContentieux } from './statistiques.mjs'
+import { donneesContentieux, populationAudienceAvecInstruction } from './statistiques.mjs'
 import { attacheContentieux } from './store.mjs'
-import { dossiersInstructionFusionnes } from './instru.mjs'
-import { avecResultatsInstruction, jugementsSurRenvoi, audiencesLongues } from '../../lib/stats/renvoiCore.mjs'
+import { jugementsSurRenvoi, audiencesLongues } from '../../lib/stats/renvoiCore.mjs'
 import { natinfEntry } from './natinf.mjs'
 import { labelCategorie } from './nataff.mjs'
 import {
@@ -121,9 +120,7 @@ export function ecranStatistiques(keys, { annee: anneeBrute } = {}) {
   // Dossiers d'instruction du contentieux, fusionnés comme dans l'app. Leurs
   // jugements sur renvoi rejoignent la population des RÉSULTATS D'AUDIENCE
   // (condamnations, peines…), jamais celle des statistiques générales.
-  let dossiersInstruction = []
-  try { dossiersInstruction = dossiersInstructionFusionnes(keys, attacheContentieux()) } catch { /* module instruction absent */ }
-  const populationAudience = avecResultatsInstruction(resultats, dossiersInstruction)
+  const { dossiersInstruction, populationAudience } = populationAudienceAvecInstruction(keys, resultats, sources)
 
   const infractionsDe = (e) => infractionsDeEnquete(e, customTags)
   const mois = moisAffiches(annee, maintenant)

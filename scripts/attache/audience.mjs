@@ -26,8 +26,11 @@ import { encryptJson, decryptJson } from './crypto.mjs'
 import { natinfEntry } from './natinf.mjs'
 import { loadContentieux, resolveEnquete, archiverDossier, normalizeNom, proximiteNoms } from './dossier.mjs'
 import { mutateInstruction } from './instruEcriture.mjs'
+import { natureDe, dateFr, resumeResultat } from './audienceResume.mjs'
 import { buildResultatKey, migrateLegacyResultats } from '../../lib/audience/resultatsCles.mjs'
 import { emptyConfiscations, hasAnySaisies, migrateConfiscations, mergeConfiscations, countConfiscations } from '../../lib/stats/audienceCore.mjs'
+
+export { resumeResultat }
 
 const COFFRE = 'audience'
 
@@ -37,7 +40,6 @@ export const DECISIONS_AUDIENCE = ['condamnation', 'relaxe', 'renvoi']
 // Les types d'audience de l'app (select « Type d'audience »). ORTC : jugement
 // du tribunal correctionnel sur ordonnance de renvoi, après information.
 const ORIENTATIONS = { crpc: 'CRPC-Def', 'crpc-def': 'CRPC-Def', ci: 'CI', copj: 'COPJ', cdd: 'CDD', oi: 'OI', ortc: 'ORTC' }
-const LIBELLE_ORIENTATION = { 'CRPC-Def': 'CRPC', CI: 'CI', COPJ: 'COPJ', CDD: 'CDD', OI: 'OI', ORTC: 'TC sur renvoi (ORTC)' }
 // Voies qui supposent un défèrement : CRPC sur défèrement (seule CRPC de
 // l'app), comparution immédiate (art. 395) et à délai différé (art. 397-1-1).
 const DEFERE_PAR_DEFAUT = new Set(['CRPC-Def', 'CI', 'CDD'])
@@ -62,7 +64,6 @@ function isoDate(v, champ) {
   return iso
 }
 
-const dateFr = (iso) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '?')
 
 function moisEntier(v, champ) {
   if (v === undefined || v === null || v === '') return undefined
@@ -121,16 +122,6 @@ async function ecrireCoffre(keys, fichier, resultats) {
   }
   const env = encryptJson(keys.global, payload, { savedAt: now, savedBy: author })
   await writeVault(attacheTj(), COFFRE, env, author)
-}
-
-/** Nature d'un résultat existant, pour savoir ce qu'on complète. */
-function natureDe(r) {
-  if (!r) return 'aucun'
-  if (r.isPreArchiveSaisies) return 'brouillon'
-  if (r.isClassement) return 'classement'
-  if (r.isOI) return 'oi'
-  if (r.isAudiencePending) return 'a_venir'
-  return 'jugement'
 }
 
 // ── Personnes ──
@@ -659,23 +650,6 @@ export async function enregistrerAudienceInstruction(keys, a = {}) {
 
 // ── Lecture ──
 
-function peineTexte(c) {
-  const prison = []
-  if (c.peinePrison > 0) prison.push(`${c.peinePrison} mois ferme`)
-  if (c.sursisProbatoire > 0) prison.push(`${c.sursisProbatoire} mois sursis probatoire`)
-  if (c.sursisSimple > 0) prison.push(`${c.sursisSimple} mois sursis simple`)
-  const parts = prison.length ? [prison.join(' + ')] : []
-  if (c.peineAmende > 0) parts.push(`amende ${c.peineAmende} €`)
-  if (c.interdictionParaitre) {
-    const precision = [c.lieuInterdictionParaitre, c.dureeInterdictionParaitre ? `${c.dureeInterdictionParaitre} mois` : ''].filter(Boolean).join(', ')
-    parts.push(`interdiction de paraître${precision ? ` (${precision})` : ''}`)
-  }
-  if (c.interdictionGerer) parts.push(`interdiction de gérer${c.dureeInterdictionGerer ? ` (${c.dureeInterdictionGerer} mois)` : ''}`)
-  return parts.join(' · ')
-}
-
-const defereTexte = (x) => (x.defere ? `déféré le ${dateFr(x.dateDefere)}` : 'non déféré')
-
 function resumeNature(r) {
   switch (natureDe(r)) {
     case 'classement': return `un classement sans suite du ${dateFr(r.dateAudience)}`
@@ -684,44 +658,6 @@ function resumeNature(r) {
     case 'jugement': return `un résultat d'audience du ${dateFr(r.dateAudience)}`
     default: return 'un brouillon de saisies'
   }
-}
-
-/** Le résultat en lignes lisibles — réponse de l'écriture et bloc de lire_dossier. */
-export function resumeResultat(r) {
-  const lignes = []
-  const nature = natureDe(r)
-  if (nature === 'classement') {
-    lignes.push(`Classement sans suite le ${dateFr(r.dateAudience)}${r.motifClassement ? ` — motif : ${r.motifClassement}` : ''}`)
-  } else if (nature === 'oi') {
-    lignes.push(`Ouverture d'information le ${dateFr(r.dateAudience)}`)
-  } else if (nature === 'a_venir') {
-    lignes.push(`Audience à venir le ${dateFr(r.dateAudience)}${r.nombreDeferes ? ` — ${r.nombreDeferes} déféré(s) le ${dateFr(r.dateDefere)}` : ''}`)
-  } else if (nature === 'jugement') {
-    const renvois = r.pendingCondamnations || []
-    lignes.push(`${renvois.length ? 'Jugement PARTIEL' : 'Jugement'} — audience du ${dateFr(r.dateAudience)}${renvois.length ? ` ; ${renvois.length} personne(s) renvoyée(s)` : ''}`)
-    if (r.infractionNatinfCodes?.length) {
-      lignes.push(`Infractions : ${r.infractionNatinfCodes.map((c, i) => `NATINF ${c} — ${r.typesInfraction?.[i] || '?'}`).join(' ; ')}`)
-    }
-  } else {
-    return lignes
-  }
-  for (const c of r.condamnations || []) {
-    if (!c) continue
-    const decision = c.isRelaxe ? 'RELAXE' : peineTexte(c) || 'peine non chiffrée'
-    lignes.push(`${c.nom || '(sans nom)'} — ${LIBELLE_ORIENTATION[c.typeAudience] || c.typeAudience || '?'} — ${defereTexte(c)} — ${decision}`)
-  }
-  for (const p of r.pendingCondamnations || []) {
-    if (!p) continue
-    const details = [p.typeAudience ? LIBELLE_ORIENTATION[p.typeAudience] || p.typeAudience : 'orientation non précisée', p.defere === undefined ? null : defereTexte(p)].filter(Boolean)
-    lignes.push(`${p.nom} — RENVOI au ${dateFr(p.dateAudiencePending)} — ${details.join(' — ')}`)
-  }
-  if (nature === 'jugement' && r.nombreDeferes) {
-    lignes.push(`Défèrements comptés au dossier : ${r.nombreDeferes} le ${dateFr(r.dateDefere)} (renvoyés compris, jusqu'à leur jugement)`)
-  }
-  const nbConf = countConfiscations(r.confiscations)
-  const nbSaisies = hasAnySaisies(r.saisies) ? countConfiscations(r.saisies) : 0
-  if (nbConf || nbSaisies) lignes.push(`Confiscations : ${nbConf} élément(s) · saisies d'enquête : ${nbSaisies} élément(s)`)
-  return lignes
 }
 
 /** Bloc markdown « Résultat d'audience » de lire_dossier ('' si aucun). */

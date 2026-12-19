@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const { sameMecPerson, phonetiqueFr } = await import(`${REPO}/lib/recoupements/nomsCore.mjs`)
+const { sameMecPerson, phonetiqueFr } = await import(`${REPO}/lib/noms/nomsCore.mjs`)
 
 let echecs = 0
 function verifie(libelle, condition, detail = '') {

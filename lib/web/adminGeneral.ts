@@ -12,7 +12,7 @@
 import { decryptJson, encryptJson, type CipherEnvelope } from './crypto'
 import { deriveRawKey, generateInvitationCode, importAesKey, newKdfParams, SCOPE_GLOBAL } from './keyring'
 import { openEscrow, controlerClesTj, type EscrowEnvelope } from './escrow'
-import { mecSortedKey } from '@/lib/recoupements/nomsCore.mjs'
+import { mecSortedKey } from '@/lib/noms/nomsCore.mjs'
 
 export interface AdminHttp {
   get: (path: string) => Promise<{ status: number, json: Record<string, unknown> }>

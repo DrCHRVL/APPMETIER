@@ -215,10 +215,9 @@ export const ActeSection = React.memo(({ enquete, onUpdate, isEditing }: ActeSec
   };
 
   const handleRetirerProlongation = () => {
-    if (!onUpdate || !enquete || !validationActeId || !enquete.actes) return;
-    const updated = enquete.actes.map(a =>
-      a.id === validationActeId ? { ...a, ...ActeUtils.cancelPendingProlongation(a) } : a
-    );
+    if (!onUpdate || !enquete || !validationActeId) return false;
+    const updated = ActeUtils.cancelPendingInList(enquete.actes, validationActeId);
+    if (!updated) return false;
     onUpdate(enquete.id, { actes: updated });
   };
 

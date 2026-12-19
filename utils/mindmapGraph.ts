@@ -289,7 +289,7 @@ export interface EnqueteWithContext {
 //
 // Les règles d'identité des personnes — normalisation, clé insensible à
 // l'ordre des mots, rapprochement tolérant aux coquilles — vivent désormais
-// dans le module PARTAGÉ lib/recoupements/nomsCore.mjs : la cartographie et
+// dans le module PARTAGÉ lib/noms/nomsCore.mjs : la cartographie et
 // le service attaché doivent fusionner EXACTEMENT les mêmes identités.
 // Elles sont ré-exportées ici avec leur typage historique.
 
@@ -297,7 +297,7 @@ import {
   normalizeMecName as normalizeMecNameCore,
   mecSortedKey as mecSortedKeyCore,
   sameMecPerson as sameMecPersonCore,
-} from '@/lib/recoupements/nomsCore.mjs';
+} from '@/lib/noms/nomsCore.mjs';
 
 /** Nom réduit à sa forme comparable : minuscules, sans accents, ponctuation
  *  ramenée à l'espace. */
