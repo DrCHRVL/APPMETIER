@@ -1062,6 +1062,14 @@ async function mutate(keys, numero, fn) {
   return result
 }
 
+/** Inscrit une pièce déposée dans la liste des documents de l'enquête (dédoublonnée par chemin). */
+export async function ajouterDocumentEnquete(keys, numero, doc) {
+  return mutate(keys, numero, (e) => {
+    e.documents = (e.documents || []).filter((d) => d.cheminRelatif !== doc.cheminRelatif)
+    e.documents.push(doc)
+  })
+}
+
 /** Enregistre un nouvel acte. kind : ecoute | geolocalisation | autre. */
 export async function enregistrerActe(keys, { numero, kind, dateDebut, duree, dureeUnit, cible, objet, type, description, statut, datePose }) {
   return mutate(keys, numero, (e) => {

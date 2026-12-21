@@ -41,7 +41,7 @@ import { saveKbEntry, setKbMeta, setKbReflexe, listKb, readKbEntryPage, searchKb
 import { runSubagents } from './attache/subagents.mjs'
 import { listInstructionDossiers, instructionDossierMarkdown } from './attache/instru.mjs'
 import { modifierDossierInstruction, elementInstruction, misEnExamenInstruction, COLLECTIONS_INSTRUCTION } from './attache/instruEcriture.mjs'
-import { joindreDocumentInstruction } from './attache/instruPieces.mjs'
+import { joindreDocumentInstruction, joindreDocumentEnquete } from './attache/instruPieces.mjs'
 import { enregistrerAudience, enregistrerAudienceInstruction, resultatAudienceMarkdown, ISSUES_AUDIENCE, DECISIONS_AUDIENCE } from './attache/audience.mjs'
 import { listerEntraide, lireEntraide, statsEntraide, referentielEntraide, creerEntraide, importerEntraide, modifierEntraide, completerEntraide, evenementEntraide, autoriteEntraide, EVENEMENTS_ENTRAIDE } from './attache/entraide.mjs'
 import { addProposition, listPropositions, modifierProposition, retirerProposition } from './attache/propositions.mjs'
@@ -85,7 +85,7 @@ const OUTILS_DOSSIER_INTERDITS_RUN_AUTONOME = new Set([
   'enregistrer_acte', 'acter_prolongation', 'modifier_acte', 'classer_note', 'modifier_cr',
   'ajouter_todo', 'terminer_todo', 'ajouter_natinfs', 'creer_dossier',
   'modifier_dossier', 'archiver_dossier', 'ajouter_mec', 'modifier_mec',
-  'enregistrer_audience',
+  'enregistrer_audience', 'joindre_document',
   'instru_modifier_dossier', 'instru_element', 'instru_mis_en_examen', 'instru_enregistrer_audience', 'instru_joindre_document',
   'entraide_creer', 'entraide_modifier', 'entraide_completer', 'entraide_evenement', 'entraide_autorite', 'entraide_importer',
   'actualiser_description',
@@ -738,6 +738,21 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
       required: ['numero', 'collection', 'operation'],
     },
     handler: async (a) => elementInstruction(keys, a),
+    write: true,
+  },
+  {
+    name: 'joindre_document',
+    description: 'JOINT UN FICHIER (.docx, .pdf, .odt, .doc) aux pièces d\'une ENQUÊTE : l\'acte rédigé (requête, soit-transmis, réquisitions…) est rangé dans la zone « Actes » du dossier et apparaît dans sa liste de documents — original intact, chiffré, ouvrable depuis l\'application, relisible par lire_document. `contenuBase64` = le fichier ENTIER encodé en base64 (10 Mo max). Un homonyme n\'est jamais écrasé (suffixe _1, _2…). Pour un dossier d\'instruction : instru_joindre_document. RÉSERVÉ à une instruction EXPLICITE du magistrat.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        numero: { type: 'string', description: 'N° de l\'enquête (parquet)' },
+        nomFichier: { type: 'string', description: 'Nom du fichier avec son extension (ex. « 2026-12-21 Requête géolocalisation.docx »)' },
+        contenuBase64: { type: 'string', description: 'Contenu intégral du fichier, encodé en base64' },
+      },
+      required: ['numero', 'nomFichier', 'contenuBase64'],
+    },
+    handler: async (a) => joindreDocumentEnquete(keys, a),
     write: true,
   },
   {
