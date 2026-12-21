@@ -1,7 +1,7 @@
 /**
  * SIRAL — test de bout en bout des ÉCRITURES dans le module instruction
  * (instru_modifier_dossier, instru_element, instru_mis_en_examen,
- * instru_joindre_document).
+ * instru_joindre_document, joindre_document pour une enquête).
  *
  * Fabrique un SIRAL_DATA_DIR réel (trousseau remis, coffre personnel ET coffre
  * de groupe `instructions-*` portant le même dossier), lance
@@ -31,7 +31,8 @@ const { encryptJson, decryptJson } = await import(`${REPO}/scripts/attache/crypt
 const { grantKeyring } = await import(`${REPO}/scripts/attache/keyring.mjs`)
 
 const keyGlobal = crypto.randomBytes(32)
-grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': crypto.randomBytes(32).toString('base64') }, 'audran')
+const keyCtx = crypto.randomBytes(32)
+grantKeyring({ global: keyGlobal.toString('base64'), 'ctx-crimorg': keyCtx.toString('base64') }, 'audran')
 
 const DOSSIER = {
   id: 42, numeroInstruction: 'JIRS AC 26/01', numeroParquet: '85103/843/2026', cabinetId: 'cab-1',
@@ -48,6 +49,7 @@ const lire = (name) => decryptJson(keyGlobal, JSON.parse(fs.readFileSync(path.jo
 ecrire('instructions-audran', { version: 3, dossiers: [DOSSIER, AUTRE], deletedIds: [], shareWith: ['collegue'] })
 ecrire('instructions-collegue', { version: 1, dossiers: [], deletedIds: [], shareWith: ['audran'] })
 ecrire('instructions-shared__audran__collegue', { version: 5, dossiers: [DOSSIER], deletedIds: [] })
+fs.writeFileSync(path.join(VAULTS, 'ctx-crimorg.json'), JSON.stringify(encryptJson(keyCtx, { data: { version: 1, enquetes: [{ id: 9, numero: '85103/777/2026 - AMIENS', statut: 'en_cours', documents: [] }] }, metadata: null })))
 
 const child = spawn('node', [path.join(REPO, 'scripts/attache-mcp.mjs')], {
   env: { ...process.env, SIRAL_ATTACHE_RUN: 'chat' },
@@ -189,6 +191,18 @@ r = await call('instru_joindre_document', { numero: 'JIRS AC 26/01', nomFichier:
 attendu('contenu non docx refusé', r.err)
 r = await call('instru_joindre_document', { numero: 'JIRS AC 26/01', nomFichier: 'acte.exe', contenuBase64: docx.toString('base64') })
 attendu('extension non admise refusée', r.err)
+
+// ── Joindre un .docx à une ENQUÊTE (zone Actes, inscrit dans la liste des documents)
+r = await call('joindre_document', { numero: '85103/777/2026', nomFichier: 'Requête géoloc.docx', contenuBase64: docx.toString('base64') })
+attendu('enquête : docx joint en Actes/', !r.err && r.json.chemin === 'Actes/Requete_geoloc.docx', r.text.slice(0, 200))
+const enq = decryptJson(keyCtx, JSON.parse(fs.readFileSync(path.join(VAULTS, 'ctx-crimorg.json'), 'utf8'))).data.enquetes[0]
+attendu('enquête : pièce listée dans documents', enq.documents.length === 1 && enq.documents[0].cheminRelatif === 'Actes/Requete_geoloc.docx' && enq.documents[0].nomOriginal === 'Requête géoloc.docx', JSON.stringify(enq.documents))
+r = await call('lire_document', { numero: '85103/777/2026 - AMIENS', chemin: 'Actes/Requete_geoloc.docx' })
+attendu('enquête : docx relu en texte', r.text.includes('Réquisitions sur DML DUPONT'), r.text.slice(0, 200))
+r = await call('joindre_document', { numero: '85103/777/2026', nomFichier: 'Requête géoloc.docx', contenuBase64: docx.toString('base64') })
+attendu('enquête : homonyme non écrasé (suffixe _1)', !r.err && r.json.chemin === 'Actes/Requete_geoloc_1.docx', r.text.slice(0, 200))
+r = await call('joindre_document', { numero: 'NOPE', nomFichier: 'a.docx', contenuBase64: docx.toString('base64') })
+attendu('enquête inconnue : erreur', r.err)
 
 child.kill()
 fs.rmSync(SCRATCH, { recursive: true, force: true })

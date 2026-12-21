@@ -39,11 +39,13 @@ le dépôt de pièces. Les outils correspondants du connecteur
 (`remettre_livrable`, `signaler`, `poser_question`, `produire_document`,
 `production_*`, `boite_*`, `depot_*`, `ranger_document`…) n'existent plus.
 
-Seule exception : `instru_joindre_document` joint un fichier rédigé depuis
-Claude web (.docx, .pdf, .odt, .doc ; 10 Mo max, contenu en base64) aux pièces
-d'un dossier d'instruction. Il est rangé dans l'« Archive DML » du dossier,
-original intact et ouvrable depuis l'application. L'outil n'écrase jamais un
-homonyme et reste interdit aux runs autonomes.
+Seules exceptions : `joindre_document` et `instru_joindre_document` joignent
+un fichier rédigé depuis Claude web (.docx, .pdf, .odt, .doc ; 10 Mo max,
+contenu en base64) aux pièces d'une enquête ou d'un dossier d'instruction. Le
+fichier est rangé dans la zone « Actes » de l'enquête (et inscrit dans sa
+liste de documents) ou dans l'« Archive DML » de l'instruction, original
+intact et ouvrable depuis l'application. Ces outils n'écrasent jamais un
+homonyme et restent interdits aux runs autonomes.
 
 Retirés aussi : les **routines** de l'attaché et le **chantier hebdomadaire de
 recoupements** (et sa fenêtre dans l'application). Les tâches récurrentes
