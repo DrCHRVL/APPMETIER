@@ -34,12 +34,26 @@ Les habilitations (`users-config`) sont relues en cours de session : un module o
 
 Restent volontairement hors du moteur : les données consultées en direct sur le serveur (pièces et documents, présence, événements partagés, journal d'audit, référentiel NATINF), les sauvegardes complètes (`snapshot-<user>`), et des états d'affichage propres à l'appareil (alertes déjà vues, options d’export PDF, accès aux dossiers du poste).
 
-Le moteur synchronise tous les canaux à plusieurs moments :
+Le moteur synchronise un canal à plusieurs moments :
 
-- toutes les 30 s ;
+- **dès que le serveur signale que son coffre a changé** (voir « Signal « coffre modifié » » ci-dessous) ;
+- environ 2 s après une modification locale ;
 - au retour du réseau ;
 - au retour de l'application au premier plan ;
-- environ 2 s après une modification locale.
+- et, en filet de sécurité, tous les canaux à intervalle régulier : toutes les 2 min quand le signal fonctionne, toutes les 30 s sinon.
+
+## Signal « coffre modifié »
+
+Le poste garde ouvert un flux (`GET /api/sync/events`, Server-Sent Events) en donnant la liste des coffres qu'il synchronise. Dès qu'un de ces coffres change, le serveur envoie son **nom et son jeton de version, jamais son contenu**. Le poste lance alors un cycle normal (lecture conditionnelle, fusion, déchiffrement local). Un changement fait par un collègue arrive en général en moins d'une seconde.
+
+- **Sources des changements** (`lib/server/vaultSignals.ts`) : les écritures du serveur (`writeVault` et `deleteVault` préviennent aussitôt), et les écritures faites directement dans les fichiers par le service attaché (autre conteneur, même volume). Celles-ci sont repérées par un relevé du dossier des coffres chaque seconde (date de modification et taille), seulement pour les tribunaux qui ont un poste à l'écoute.
+- **Sa propre écriture** : si le jeton signalé est celui de la base du poste, rien n'est relu.
+- **Coffres annexes** (`ChannelSpec.relatedVaults`) : un canal peut demander à être resynchronisé quand un autre coffre change. Exemple : le coffre personnel d'un partenaire, pour le partage d'instruction ou d'AIR.
+- **Événements partagés** : le même flux signale un nouvel événement, que le poste lit aussitôt (la relecture toutes les 20 s reste en filet). La présence garde son rythme propre : c'est un battement par nature.
+- **Cloisonnement** : uniquement le tribunal de la session. Le flux ne signale jamais le trousseau ou l'invitation d'autrui, ni le séquestre ou les indicateurs scellés (`signalAutorise`).
+- **Proxys** : un battement est envoyé toutes les 25 s, car certains proxys coupent les connexions muettes. Le flux n'est ni compressé ni mis en mémoire tampon (`Cache-Control: no-transform`, `X-Accel-Buffering: no`, exception `encode` dans le `Caddyfile`). Le serveur ferme le flux au bout de 10 min ; le navigateur se reconnecte, et la session est alors revérifiée (compte suspendu, accès retiré).
+- **Repli** : le mode direct (`EngineStatus.live`) n'est actif qu'après réception du signal « prêt ». Si le flux est coupé ou refusé, le moteur revient à la relecture toutes les 30 s. À chaque reconnexion, il fait un tour complet pour rattraper ce qui a pu passer pendant la coupure.
+- **Un flux par onglet visible** : un onglet en arrière-plan ferme son flux (l'iPhone le couperait de toute façon). Au retour au premier plan, il le rouvre et rattrape.
 
 ## Un cycle de synchronisation
 
@@ -85,8 +99,9 @@ La version remplacée reste dans l'historique du coffre.
 
 ```
 node scripts/sync-merge3.test.mjs            # fusion à trois points
-node scripts/sync-engine.test.mjs            # moteur : deux postes, faux serveur, 409, hors ligne
+node scripts/sync-engine.test.mjs            # moteur : deux postes, faux serveur, 409, hors ligne, mode direct
 node scripts/vault-cas.test.mjs              # écriture conditionnelle côté serveur
+node scripts/vault-signals.test.mjs          # signal « coffre modifié » : écritures serveur et directes, cloisonnement
 node scripts/users-config-sync.test.mjs      # habilitations : deux administrateurs, un membre, hors ligne
 node scripts/multi-tj.test.mjs               # multi-tribunaux (habilitations par TJ)
 node scripts/carto-importance-manuelle.test.mjs
@@ -95,6 +110,6 @@ node scripts/carto-importance-manuelle.test.mjs
 De bout en bout (après `npm run build`, puis copie de `.next/static` et `public` dans `.next/standalone`) :
 
 ```
-node scripts/e2e-web.test.js      # dont : écriture d'un collègue reçue, modification locale transmise, 409
+node scripts/e2e-web.test.js      # dont : écriture d'un collègue et écriture directe (attaché) reçues en ~1 s, 409, flux
 node scripts/e2e-mobile.test.js   # à lancer après e2e-web
 ```

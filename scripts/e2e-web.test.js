@@ -3,7 +3,8 @@
  * Lance le serveur standalone, simule une passkey (authenticator virtuel CDP),
  * déroule : enrôlement → création du coffre → app chargée → écriture de
  * données → vérification du chiffrement côté serveur → moteur de
- * synchronisation (le serveur fait foi) → rechargement et déverrouillage.
+ * synchronisation (le serveur fait foi) → signal « coffre modifié » (écriture
+ * d'un collègue, écriture directe de l'attaché) → rechargement et déverrouillage.
  *
  * Prérequis : `npm run build`, puis copier `.next/static` dans
  * `.next/standalone/.next/static` et `public` dans `.next/standalone/public`.
@@ -226,22 +227,24 @@ async function main() {
       const put = await b.sync_vaultPut('ctx-crimorg', p, cur.token)
       // Écriture sur une version périmée : refusée (409), rien n'est écrasé.
       const stale = await b.sync_vaultPut('ctx-crimorg', p, cur.token)
-      return { put: put.status, stale: stale.status }
+      return { put: put.status, token: put.token, stale: stale.status }
     })
     check('Écriture « collègue » acceptée (écriture conditionnelle)', injected.put === 'ok', injected.put)
     check('Écriture sur une version périmée refusée (409)', injected.stale === 'conflict', injected.stale)
-    // Retour au premier plan : un cycle de synchro ; la copie locale suit le serveur.
+    // Signal « coffre modifié » : sans aucune action du poste, la version
+    // serveur arrive dans la copie locale en quelques secondes (la relecture
+    // périodique, elle, est à 2 min quand le signal fonctionne).
     // (Les valeurs locales sont enveloppées { version, data } par SiralBridge.)
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    let pulledByEngine = false
-    try {
-      await waitFor(() => page.evaluate(async () => {
-        const l = (await window.siralBridge.getData('ctx_crimorg_enquetes', null))?.data
-        return Array.isArray(l) && l.some((e) => e.id === 424242)
-      }), 40000, 'pull moteur')
-      pulledByEngine = true
-    } catch {}
-    check('Moteur : la version serveur arrive dans la copie locale', pulledByEngine)
+    const nomLocal = () => page.evaluate(async () => {
+      const l = (await window.siralBridge.getData('ctx_crimorg_enquetes', null))?.data
+      return Array.isArray(l) ? l.find((e) => e.id === 424242)?.nom ?? null : null
+    })
+    const arriveEn = async (attendu, label) => {
+      const t0 = Date.now()
+      try { await waitFor(async () => (await nomLocal()) === attendu, 6000, label); return Date.now() - t0 } catch { return null }
+    }
+    const tCollegue = await arriveEn('OP COLLEGUE', 'signal collègue')
+    check('Signal : l\'écriture d\'un collègue arrive aussitôt dans la copie locale', tCollegue !== null, tCollegue !== null ? `${tCollegue} ms` : 'non reçue en 6 s')
     // Modification locale → transmise au serveur.
     await page.evaluate(async () => {
       const w = await window.siralBridge.getData('ctx_crimorg_enquetes', null)
@@ -260,6 +263,60 @@ async function main() {
       pushedByEngine = true
     } catch {}
     check('Moteur : la modification locale est transmise au serveur', pushedByEngine)
+
+    // ── 7c. Écriture directe dans les fichiers, comme l'attaché (autre conteneur) ──
+    // On remet en place la version « collègue » (enveloppe valide, archivée
+    // dans .versions), puis la version courante : le relevé du serveur doit
+    // les signaler et la copie locale suivre, sans action du poste.
+    const vaultFile = path.join(DATA_DIR, 'vaults', 'ctx-crimorg.json')
+    const ecrireDirect = (raw, file = vaultFile) => { fs.writeFileSync(file + '.tmp-e2e', raw); fs.renameSync(file + '.tmp-e2e', file) }
+    const courant = fs.readFileSync(vaultFile, 'utf8')
+    const archives = path.join(DATA_DIR, 'vaults', '.versions', 'ctx-crimorg')
+    const versionCollegue = fs.readdirSync(archives)
+      .map((f) => fs.readFileSync(path.join(archives, f), 'utf8'))
+      .find((raw) => { try { return JSON.parse(raw).iv === injected.token } catch { return false } })
+    check('Version « collègue » retrouvée dans l\'historique', !!versionCollegue)
+    if (versionCollegue) {
+      ecrireDirect(versionCollegue)
+      const tAttache = await arriveEn('OP COLLEGUE', 'signal écriture directe')
+      check('Signal : une écriture directe dans les fichiers (attaché) arrive aussitôt', tAttache !== null, tAttache !== null ? `${tAttache} ms` : 'non reçue en 6 s')
+      ecrireDirect(courant)
+      const tRetour = await arriveEn('OP MODIFIEE', 'signal retour')
+      check('Signal : retour à la version courante suivi', tRetour !== null, tRetour !== null ? `${tRetour} ms` : 'non reçue en 6 s')
+    }
+
+    // ── 7d. Flux « coffre modifié » lu directement (en-têtes, cloisonnement) ──
+    {
+      const cookie = (await context.cookies()).map((c) => `${c.name}=${c.value}`).join('; ')
+      const dir = path.join(DATA_DIR, 'vaults')
+      const res = await fetch(BASE + '/api/sync/events?coffres=e2e-signal,keyring-inconnu', {
+        headers: { cookie, 'accept-encoding': 'gzip, br' },
+      })
+      check('Flux : réponse « text/event-stream » non compressée',
+        res.ok && (res.headers.get('content-type') || '').startsWith('text/event-stream') && !res.headers.get('content-encoding'),
+        `${res.status} ${res.headers.get('content-type')} ${res.headers.get('content-encoding') || ''}`)
+      const reader = res.body.getReader()
+      const dec = new TextDecoder()
+      let recu = ''
+      const lireJusqua = async (motif, ms) => {
+        const fin = Date.now() + ms
+        while (!recu.includes(motif) && Date.now() < fin) {
+          const r = await Promise.race([reader.read(), new Promise((ok) => setTimeout(() => ok(null), fin - Date.now()))])
+          if (!r || r.done) break
+          recu += dec.decode(r.value, { stream: true })
+        }
+        return recu.includes(motif)
+      }
+      check('Flux : signal « prêt » reçu immédiatement', await lireJusqua('event: ready', 3000))
+      ecrireDirect(JSON.stringify({ v: 1, encrypted: true, iv: 'trousseau-autrui', ct: 'x' }), path.join(dir, 'keyring-inconnu.json'))
+      ecrireDirect(JSON.stringify({ v: 1, encrypted: true, iv: 'jeton-e2e', ct: 'x' }), path.join(dir, 'e2e-signal.json'))
+      check('Flux : coffre modifié signalé (nom + jeton, sans contenu)',
+        await lireJusqua('"name":"e2e-signal","token":"jeton-e2e"', 4000) && !recu.includes('"ct"'))
+      check('Flux : rien sur le trousseau d\'autrui', !recu.includes('keyring-inconnu'))
+      await reader.cancel().catch(() => {})
+      fs.rmSync(path.join(dir, 'keyring-inconnu.json'), { force: true })
+      fs.rmSync(path.join(dir, 'e2e-signal.json'), { force: true })
+    }
     check('Pas de bandeau « copie locale » en ligne', !(await page.evaluate(() => document.body.innerText.includes('Copie locale'))))
     check('Aucune erreur JavaScript pendant la synchro', pageErrors.length === 0, pageErrors[0])
 

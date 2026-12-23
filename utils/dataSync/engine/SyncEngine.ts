@@ -69,6 +69,12 @@ export interface ChannelSpec<T> {
   essential?: boolean;
   /** Coffre absent du serveur : le créer avec cette copie locale ? Défaut : oui. */
   createOnServer?: (local: T) => boolean;
+  /**
+   * Autres coffres dont un changement concerne ce canal (ex. coffres
+   * personnels des partenaires d'un partage) : leur signal « coffre modifié »
+   * déclenche aussi un cycle de ce canal.
+   */
+  relatedVaults?: () => string[];
 }
 
 /** Segment de nom de coffre, normalisé comme côté pont (lib/web/bridge.ts). */
@@ -110,11 +116,15 @@ export interface EngineStatus {
   essentialSyncedAt: string | null;
   /** En ligne, et tous les canaux essentiels synchronisés dans cette session. */
   essentialFresh: boolean;
+  /** Signal « coffre modifié » reçu du serveur : les changements arrivent aussitôt. */
+  live: boolean;
   channels: ChannelStatus[];
 }
 
 const MAX_ATTEMPTS = 4;
 const DEFAULT_PERIOD_MS = 30_000;
+/** Relecture périodique quand le signal serveur fonctionne : simple filet de sécurité. */
+const LIVE_PERIOD_MS = 120_000;
 const CONFLICT_LOG_KEY = 'sync_conflicts_log';
 const CONFLICT_LOG_MAX = 200;
 
@@ -143,6 +153,11 @@ class SyncEngine {
   private online = false;
   private started = false;
   private periodic: ReturnType<typeof setInterval> | null = null;
+  private periodMs = DEFAULT_PERIOD_MS;
+  /** Signal « coffre modifié » : abonnement en cours (coffres écoutés). */
+  private signal: { key: string; close: () => void } | null = null;
+  private signalTimer: ReturnType<typeof setTimeout> | null = null;
+  private live = false;
   private listeners = new Set<(s: EngineStatus) => void>();
   private conflictListener: ((label: string, conflicts: Merge3Conflict[]) => void) | null = null;
   private mergedListener: ((label: string) => void) | null = null;
@@ -161,6 +176,7 @@ class SyncEngine {
       void this.loadSyncedAt(spec);
     }
     this.wire();
+    this.scheduleSignalRefresh();
   }
 
   unregister(id: string): void {
@@ -170,6 +186,7 @@ class SyncEngine {
     if (t) clearTimeout(t);
     this.pushTimers.delete(id);
     this.emit();
+    this.scheduleSignalRefresh();
   }
 
   has(id: string): boolean {
@@ -244,7 +261,9 @@ class SyncEngine {
 
   start(periodMs = DEFAULT_PERIOD_MS): void {
     if (this.periodic) return;
-    this.periodic = setInterval(() => { void this.syncAll(); }, periodMs);
+    this.periodMs = periodMs;
+    this.restartPeriodic();
+    this.refreshSignal();
   }
 
   stop(): void {
@@ -252,6 +271,94 @@ class SyncEngine {
     this.periodic = null;
     for (const t of this.pushTimers.values()) clearTimeout(t);
     this.pushTimers.clear();
+    if (this.signalTimer) clearTimeout(this.signalTimer);
+    this.signalTimer = null;
+    const sig = this.signal;
+    this.signal = null;
+    sig?.close();
+    this.setLive(false);
+  }
+
+  /**
+   * Signal serveur : le coffre `vault` a changé (jeton `token`, null s'il a
+   * été supprimé). Synchronise aussitôt les canaux concernés, sauf si ce
+   * poste détient déjà cette version (sa propre écriture).
+   */
+  async onRemoteChange(vault: string, token: string | null): Promise<void> {
+    for (const spec of [...this.channels.values()]) {
+      let own: string | null = null;
+      let related: string[] = [];
+      try { own = spec.vault(); related = spec.relatedVaults?.() ?? []; } catch { continue; }
+      if (own === vault) {
+        try {
+          const base = (await bridge()?.syncBase_get?.(vault)) as BaseRecord | null;
+          if (base && token !== null && base.token === token) continue;
+        } catch { /* sans base lisible : on synchronise */ }
+        void this.sync(spec.id);
+      } else if (related.includes(vault)) {
+        void this.sync(spec.id);
+      }
+    }
+  }
+
+  private restartPeriodic(): void {
+    if (this.periodic) clearInterval(this.periodic);
+    const ms = this.live ? Math.max(this.periodMs, LIVE_PERIOD_MS) : this.periodMs;
+    this.periodic = setInterval(() => { void this.syncAll(); }, ms);
+  }
+
+  private setLive(live: boolean): void {
+    if (this.live === live) return;
+    this.live = live;
+    if (this.periodic) {
+      this.restartPeriodic();
+      // (Re)connexion : un changement a pu passer pendant la coupure.
+      if (live) void this.syncAll();
+    }
+    this.emit();
+  }
+
+  /** Les coffres écoutés suivent les canaux (nouveau contentieux, groupe de partage…). */
+  private scheduleSignalRefresh(): void {
+    if (!this.periodic || this.signalTimer) return;
+    this.signalTimer = setTimeout(() => {
+      this.signalTimer = null;
+      this.refreshSignal();
+    }, 500);
+  }
+
+  private refreshSignal(): void {
+    if (!this.periodic) return;
+    const subscribe = bridge()?.sync_subscribe;
+    if (typeof subscribe !== 'function') return;
+    const vaults = new Set<string>();
+    for (const spec of this.channels.values()) {
+      try {
+        const v = spec.vault();
+        if (v) vaults.add(v);
+        for (const r of spec.relatedVaults?.() ?? []) vaults.add(r);
+      } catch { /* canal pas encore prêt */ }
+    }
+    // Onglet en arrière-plan : flux fermé (une connexion par onglet visible
+    // seulement ; l'iPhone le couperait de toute façon). Retour au premier
+    // plan : réouverture et rattrapage.
+    const hidden = typeof document !== 'undefined' && document.hidden;
+    const list = hidden ? [] : [...vaults].sort();
+    const key = list.join(',');
+    if ((this.signal?.key ?? '') === key) return;
+    const prev = this.signal;
+    this.signal = null;
+    prev?.close();
+    // Pendant le changement d'abonnement, un signal a pu être manqué : la
+    // reconnexion (live) déclenchera un rattrapage.
+    this.setLive(false);
+    if (!list.length) return;
+    const close = subscribe(
+      list,
+      (vault, token) => { void this.onRemoteChange(vault, token); },
+      live => { if (this.signal?.key === key) this.setLive(live); },
+    );
+    this.signal = { key, close: typeof close === 'function' ? close : () => {} };
   }
 
   // ── Statut ──
@@ -269,6 +376,7 @@ class SyncEngine {
       essentialSyncedAt,
       // Serveur injoignable au dernier échange : on affiche une copie locale.
       essentialFresh: this.online && essentials.every(c => this.freshThisSession.has(c.id)),
+      live: this.live,
       channels,
     };
   }
@@ -373,6 +481,7 @@ class SyncEngine {
           st.lastSyncedAt = new Date().toISOString();
           this.freshThisSession.add(spec.id);
           this.setOnline(true);
+          this.scheduleSignalRefresh();
           return outcome;
         }
         // null : le serveur a changé pendant le cycle → relecture et nouvel essai.
@@ -523,6 +632,7 @@ class SyncEngine {
     this.wired = true;
     window.addEventListener('online', () => { void this.syncAll(); });
     document.addEventListener('visibilitychange', () => {
+      this.refreshSignal();
       if (!document.hidden) void this.syncAll();
     });
   }

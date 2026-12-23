@@ -182,6 +182,24 @@ export function vaultToken(envelope: VaultEnvelope | null): string | null {
   return envelope.iv || envelope.receivedAt || null
 }
 
+// Écouteurs des changements de coffres faits par ce serveur (signal « coffre
+// modifié », cf. vaultSignals.ts). Partagés via globalThis : un même jeu
+// d'écouteurs quel que soit le module qui écrit.
+type VaultChangeHook = (tj: string, name: string, token: string | null) => void
+const vaultChangeHooks: Set<VaultChangeHook> =
+  ((globalThis as { __siralVaultChangeHooks?: Set<VaultChangeHook> }).__siralVaultChangeHooks ??= new Set())
+
+export function onVaultChange(fn: VaultChangeHook): () => void {
+  vaultChangeHooks.add(fn)
+  return () => { vaultChangeHooks.delete(fn) }
+}
+
+function vaultChanged(tj: string, name: string, token: string | null) {
+  for (const fn of vaultChangeHooks) {
+    try { fn(tj, name, token) } catch { /* écouteur non bloquant */ }
+  }
+}
+
 /** Écriture refusée : le coffre a changé depuis la version sur laquelle le client s'appuie. */
 export class VaultConflictError extends Error {
   constructor(public readonly current: string | null) {
@@ -219,6 +237,7 @@ export async function writeVault(
     }
     const toStore: VaultEnvelope = { ...envelope, receivedAt: new Date().toISOString(), savedBy }
     writeJson(vaultPath(tj, name), toStore)
+    vaultChanged(tj, name, vaultToken(toStore))
     return { version: stamp, token: vaultToken(toStore) }
   })
 }
@@ -259,6 +278,7 @@ export async function deleteVault(tj: string, name: string): Promise<boolean> {
     const archName = `${stamp}~${crypto.randomBytes(4).toString('hex')}~${(current.savedBy || 'inconnu').replace(/[^a-zA-Z0-9._-]/g, '_')}.json`
     atomicWrite(path.join(vdir, archName), JSON.stringify(current))
     fs.unlinkSync(vaultPath(tj, name))
+    vaultChanged(tj, name, null)
     return true
   })
 }

@@ -5,6 +5,7 @@
 import crypto from 'crypto'
 import { requireTjSession, handle, jsonResponse } from '@/lib/server/auth'
 import { appendLog, readLog, tjFile } from '@/lib/server/store'
+import { signalEvents } from '@/lib/server/vaultSignals'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,6 +37,7 @@ export async function POST(req: Request) {
       timestamp: Date.now(),
     }
     await appendLog(tjFile(session.tj, 'events.jsonl'), record)
+    signalEvents(session.tj)
     return jsonResponse({ ok: true, id: record.id })
   })
 }

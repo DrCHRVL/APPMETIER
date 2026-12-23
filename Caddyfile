@@ -1,6 +1,11 @@
 # SIRAL — reverse proxy avec HTTPS automatique (Let's Encrypt)
 {$SIRAL_DOMAINE} {
-	encode gzip
+	# Compression, sauf le flux « coffre modifié » : compressé, il serait retenu
+	# par paquets au lieu d'arriver signal par signal.
+	@compressible {
+		not path /api/sync/events
+	}
+	encode @compressible gzip
 
 	# En-têtes de sécurité
 	header {

@@ -508,6 +508,46 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
     syncBase_get: async (name: unknown) => (await idb.get('syncbase', String(name))) ?? null,
     syncBase_set: async (name: unknown, value: unknown) => { await idb.set('syncbase', String(name), value); return true },
     syncBase_del: async (name: unknown) => { await idb.del('syncbase', String(name)); return true },
+    // Signal « coffre modifié » (/api/sync/events) : le serveur prévient dès
+    // qu'un des coffres listés change (nom + jeton, jamais le contenu). Coupé
+    // ou refusé : `onState(false)`, le moteur revient à sa relecture périodique.
+    sync_subscribe: (vaults: unknown, onChange: unknown, onState: unknown) => {
+      const changed = onChange as (name: string, token: string | null) => void
+      const state = onState as (live: boolean) => void
+      if (typeof EventSource === 'undefined' || !Array.isArray(vaults)) return () => {}
+      const url = `/api/sync/events?coffres=${encodeURIComponent(vaults.map(String).join(','))}`
+      let es: EventSource | null = null
+      let retry: ReturnType<typeof setTimeout> | null = null
+      let stopped = false
+      const open = () => {
+        es = new EventSource(url)
+        es.addEventListener('ready', () => state(true))
+        es.addEventListener('vault', (ev) => {
+          try {
+            const { name, token } = JSON.parse((ev as MessageEvent).data)
+            changed(String(name), typeof token === 'string' ? token : null)
+          } catch { /* signal illisible : ignoré */ }
+        })
+        // Nouvel événement partagé : lecture immédiate (la relecture toutes les 20 s reste en filet).
+        es.addEventListener('events', () => { if (eventsTimer) void pollEvents() })
+        es.onerror = () => {
+          state(false)
+          // Coupure réseau : le navigateur se reconnecte seul. Refus (session
+          // expirée, serveur en erreur) : il abandonne, on réessaie dans 1 min.
+          if (es && es.readyState === EventSource.CLOSED && !stopped) {
+            es.close()
+            retry = setTimeout(open, 60_000)
+          }
+        }
+      }
+      open()
+      return () => {
+        stopped = true
+        if (retry) clearTimeout(retry)
+        es?.close()
+        state(false)
+      }
+    },
 
     // ── Sauvegardes locales (instantanés du kv complet) ──
     copyDataJson: async (backupFileName: unknown) => {

@@ -13,7 +13,10 @@
  *    d'écrasé, fusion signalée ;
  *  - canal en lecture seule : jamais d'écriture ;
  *  - hors ligne : copie locale intacte, modification transmise au retour ;
- *  - replace() : contenu imposé au serveur et à la copie locale.
+ *  - replace() : contenu imposé au serveur et à la copie locale ;
+ *  - signal « coffre modifié » : synchro immédiate du canal concerné (ou d'un
+ *    canal qui l'a pour coffre annexe), rien pour sa propre écriture, relecture
+ *    périodique espacée tant que le signal fonctionne, rattrapage à la reconnexion.
  *
  *   node scripts/sync-engine.test.mjs
  */
@@ -101,7 +104,7 @@ async function device(name, { readOnly = false } = {}) {
   const d = { name, engine: mod.syncEngine, local: { items: [] }, conflicts: [] }
   const use = () => { globalThis.window = { siralBridge: bridge, addEventListener() {} } }
   use()
-  globalThis.document = { addEventListener() {}, hidden: false }
+  globalThis.document ??= { addEventListener() {}, hidden: false }
   d.engine.register({
     id: 'c', label: 'Canal', vault: () => 'coffre',
     readOnly: () => readOnly,
@@ -118,6 +121,8 @@ async function device(name, { readOnly = false } = {}) {
   d.engine.onConflicts((_label, c) => d.conflicts.push(...c))
   d.merged = 0
   d.engine.onMerged(() => { d.merged++ })
+  d.bridge = bridge
+  d.use = use
   d.sync = async () => { use(); return d.engine.sync('c') }
   d.replace = async (pick) => { use(); return d.engine.replace('c', pick) }
   return d
@@ -221,6 +226,106 @@ console.log('replace() : restauration imposée')
   check('copie locale remplacée', A.local.items.length === 1 && !!find(A.local.items, 77))
   await A.sync()
   check('pas de réinjection de l’ancienne copie', items().length === 1)
+}
+
+console.log('Signal « coffre modifié » (mode direct)')
+{
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const delays = []
+  const realSetInterval = globalThis.setInterval
+  globalThis.setInterval = (fn, ms, ...a) => { delays.push(ms); return realSetInterval(fn, ms, ...a) }
+
+  const L = await device('L')
+  let gets = 0
+  const get = L.bridge.sync_vaultGet
+  L.bridge.sync_vaultGet = async (...a) => { gets++; return get(...a) }
+  const subs = []
+  L.bridge.sync_subscribe = (vaults, onChange, onState) => {
+    const sub = { vaults, onChange, onState, closed: false }
+    subs.push(sub)
+    return () => { sub.closed = true }
+  }
+  L.use()
+  L.engine.start(30_000)
+  const sub = subs.at(-1)
+  check('abonnement aux coffres des canaux', sub?.vaults.join(',') === 'coffre')
+  check('relecture toutes les 30 s sans signal', delays.at(-1) === 30_000 && !L.engine.getStatus().live)
+
+  sub.onState(true)
+  await wait(50)
+  check('signal reçu : mode direct', L.engine.getStatus().live)
+  check('relecture espacée à 2 min', delays.at(-1) === 120_000)
+  check('rattrapage à la connexion', JSON.stringify(L.local.items) === JSON.stringify(items()))
+
+  gets = 0
+  L.use()
+  sub.onChange('coffre', server.get('coffre').token)
+  await wait(50)
+  check('version déjà détenue (sa propre écriture) : pas de relecture', gets === 0)
+
+  find(A.local.items, 77).v = 'signal'
+  await A.sync()
+  L.use()
+  sub.onChange('coffre', server.get('coffre').token)
+  await wait(50)
+  check('changement d’un collègue : relu aussitôt', find(L.local.items, 77).v === 'signal' && gets === 1)
+
+  sub.onChange('autre-coffre', 'x')
+  await wait(50)
+  check('coffre non suivi : ignoré', gets === 1)
+
+  sub.onState(false)
+  check('signal coupé : retour à 30 s', !L.engine.getStatus().live && delays.at(-1) === 30_000)
+  find(A.local.items, 77).v = 'pendant la coupure'
+  await A.sync()
+  L.use()
+  sub.onState(true)
+  await wait(50)
+  check('reconnexion : changement manqué rattrapé', find(L.local.items, 77).v === 'pendant la coupure')
+
+  let annexReads = 0
+  L.engine.register({
+    id: 'r', label: 'Partage', vault: () => 'coffre-r', relatedVaults: () => ['annexe'],
+    read: async () => { annexReads++; return { items: [] } },
+    write: async () => {},
+    decode: (p) => ({ items: p.items }),
+    encode: (v) => ({ items: v.items }),
+  })
+  await wait(600)
+  const sub2 = subs.at(-1)
+  check('nouveau canal : réabonnement (coffre et annexe)', sub2 !== sub && sub.closed && sub2.vaults.join(',') === 'annexe,coffre,coffre-r')
+  check('réabonnement : mode direct suspendu jusqu’au signal', !L.engine.getStatus().live)
+  sub2.onState(true)
+  await wait(50)
+  annexReads = 0
+  L.use()
+  sub2.onChange('annexe', 'jeton-annexe')
+  await wait(50)
+  check('coffre annexe modifié : canal resynchronisé', annexReads === 1)
+
+  const visibility = []
+  globalThis.document = { addEventListener: (t, fn) => { if (t === 'visibilitychange') visibility.push(fn) }, hidden: false }
+  const M = await device('M')
+  const msubs = []
+  M.bridge.sync_subscribe = (vaults, onChange, onState) => {
+    const sub = { vaults, onChange, onState, closed: false }
+    msubs.push(sub)
+    return () => { sub.closed = true }
+  }
+  M.use()
+  M.engine.start(30_000)
+  msubs[0].onState(true)
+  globalThis.document.hidden = true
+  visibility.forEach((fn) => fn())
+  check('onglet en arrière-plan : flux fermé, relecture à 30 s', msubs[0].closed && !M.engine.getStatus().live && delays.at(-1) === 30_000)
+  globalThis.document.hidden = false
+  visibility.forEach((fn) => fn())
+  check('retour au premier plan : flux rouvert', msubs.length === 2 && !msubs[1].closed)
+  M.engine.stop()
+
+  L.engine.stop()
+  check('arrêt : abonnement fermé', sub2.closed && !L.engine.getStatus().live)
+  globalThis.setInterval = realSetInterval
 }
 
 if (failed) { console.log(`\n${failed} échec(s)`); process.exit(1) }

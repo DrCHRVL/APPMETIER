@@ -111,6 +111,12 @@ interface SiralBridgeApi {
   syncBase_get?: (name: string) => Promise<unknown | null>;
   syncBase_set?: (name: string, value: unknown) => Promise<boolean>;
   syncBase_del?: (name: string) => Promise<boolean>;
+  /** Signal « coffre modifié » ; rend la fonction qui ferme l'abonnement. */
+  sync_subscribe?: (
+    vaults: string[],
+    onChange: (name: string, token: string | null) => void,
+    onState: (live: boolean) => void,
+  ) => () => void;
 
   // Fichiers globaux partagés (tag-data.json, audience-data.json)
   globalSync_pullTags?: () => Promise<import('./globalSyncTypes').TagSyncFile | null>;

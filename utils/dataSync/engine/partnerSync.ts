@@ -295,6 +295,12 @@ export class PartnerSyncService<Item extends object, Tomb extends { deletedAt: s
       label: this.o.label,
       vault: () => this.dataVault(),
       discover: () => this.discover(),
+      // Coffres personnels des partenaires (acceptation, retrait du partage)
+      // et, en groupe, mon propre coffre personnel (modifié depuis un autre poste).
+      relatedVaults: () => [
+        ...this.myPartners().map(p => this.personalVault(p)),
+        ...(this.groupActive ? [this.personalVault()] : []),
+      ],
       read: async () => ({ ...(await this.store.read()), shareWith: this.myPartners() }),
       write: async (value, before) => {
         await this.store.write(value, before);
