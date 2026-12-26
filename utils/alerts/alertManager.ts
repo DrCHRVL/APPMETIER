@@ -1,5 +1,5 @@
 import { Alert, AlertRule, Enquete, AlertValidation, RecurrenceConfig, AlertValidations } from '@/types/interfaces';
-import { isAlerteCoupee } from '@/utils/acteUtils';
+import { getProlongationRequestDate, isAlerteCoupee } from '@/utils/acteUtils';
 import { DateUtils } from '../dateUtils';
 import { AlertStorage } from './alertStorage';
 import { getLastCR } from '../compteRenduUtils';
@@ -333,7 +333,7 @@ export class AlertManager {
     for (const rule of acteRules) {
       const actesToCheck = this.getActesToCheck(enquete, rule.acteType);
 
-      for (const acte of actesToCheck.filter(a => a.statut === 'en_cours' && !isAlerteCoupee(a))) {
+      for (const acte of actesToCheck.filter(a => (a.statut === 'en_cours' || a.statut === 'prolongation_pending') && !isAlerteCoupee(a))) {
         if (acte.dateFin) {
           // Différence SIGNÉE : `getDaysDifference` (valeur absolue) faisait
           // qu'un acte expiré depuis N jours (N ≤ seuil) déclenchait à tort
@@ -371,12 +371,15 @@ export class AlertManager {
     if (prolongationRule) {
       const allActes = this.getActesToCheck(enquete);
       for (const acte of allActes.filter(a => a.statut === 'prolongation_pending')) {
-        if (!acte.prolongationData) continue;
+        // `prolongationData` n'est posé que par le connecteur : l'ancienneté se lit
+        // sur la date de demande, seule renseignée par les écrans.
+        const demandeLe = getProlongationRequestDate(acte, enquete.modifications);
+        if (DateUtils.getDaysDifference(demandeLe, new Date()) < prolongationRule.threshold) continue;
         // Empreinte : acte + début de la prolongation en attente. Disparaît
         // d'elle-même quand le statut change (prolongation validée/refusée).
         const stateKey = this.computeStateKey('prolongation_pending', {
           acteId: acte.id,
-          prolongationStart: acte.prolongationData.dateDebut,
+          prolongationStart: acte.prolongationData?.dateDebut || demandeLe,
         });
         const ack = await this.wasAcknowledgedForState(enquete.id, 'prolongation_pending', acte.id, stateKey);
         if (!ack) {

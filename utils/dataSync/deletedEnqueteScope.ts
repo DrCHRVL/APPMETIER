@@ -13,6 +13,17 @@
 // on le fait valoir sur TOUS les contentieux, pour ne pas ressusciter ce qui
 // avait été supprimé avant cette correction.
 
+/**
+ * Id d'une nouvelle enquête : un horodatage, comme le connecteur (creerDossier).
+ * Avec « maxId + 1 », l'enquête créée après la suppression de la dernière en
+ * reprenait l'id et la synchro la prenait pour la supprimée ; deux postes créant
+ * chacun une enquête entre deux synchros obtenaient le même id, et la fusion
+ * mélangeait les deux dossiers.
+ */
+export function nouvelIdEnquete(existantes: ReadonlyArray<{ id: number }>): number {
+  return existantes.reduce((id, e) => Math.max(id, (e.id || 0) + 1), Date.now());
+}
+
 export interface ScopedEnqueteTombstone {
   id: number;
   contentieux?: string;

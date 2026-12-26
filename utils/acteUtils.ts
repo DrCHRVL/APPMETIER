@@ -1,4 +1,4 @@
-import { GeolocData, EcouteData, AutreActe, ActeStatus, Enquete, ModificationEntry, DureeActeUnit } from '@/types/interfaces';
+import { GeolocData, EcouteData, AutreActe, ActeStatus, Enquete, ModificationEntry, DureeActeUnit, DateManagerData } from '@/types/interfaces';
 import { DateUtils } from './dateUtils';
 import { SiralBridge } from './siralBridge';
 import { deletedIdsSyncService } from './dataSync/DeletedIdsSyncService';
@@ -264,6 +264,52 @@ export const ActeUtils = {
       dateFin = DateUtils.calculateEndDateWithUnit(dateFin, p.dureeAjoutee, pUnit);
     }
     return dateFin;
+  },
+
+  /**
+   * Champs de cycle de vie d'un acte après passage par « Modifier », communs
+   * aux écoutes, géolocalisations et autres actes :
+   *  - pose renseignée sur un acte en attente → « en cours » ;
+   *  - pose ou durée corrigée → date de fin rejouée (prolongations comprises) ;
+   *  - acte non posé → aucune échéance ;
+   *  - acte refusé / pose avortée jamais posé → garde son statut.
+   */
+  appliquerEdition: (
+    acte: Acte,
+    dates: DateManagerData
+  ): Pick<Acte, 'dateDebut' | 'datePose' | 'dateFin' | 'duree' | 'dureeUnit' | 'statut'> => {
+    const historique = acte.prolongationsHistory || [];
+    const dateDebut = dates.dateDebut || acte.dateDebut;
+    const datePose = dates.datePose;
+    // La durée initiale est figée dès qu'une prolongation existe.
+    const duree = historique.length ? acte.duree : dates.duree || acte.duree;
+    const dureeUnit = historique.length ? acte.dureeUnit : dates.dureeUnit || acte.dureeUnit;
+
+    let statut = dates.updatedStatut || acte.statut;
+    if (datePose && !dates.updatedStatut && isActeEnAttenteDePose(statut)) {
+      statut = 'en_cours';
+    } else if (statut === 'pose_pending' && !acte.datePose && (acte.statut === 'refuse' || acte.statut === 'pose_avortee')) {
+      statut = acte.statut;
+    }
+
+    let dateFin = acte.dateFin;
+    if (isActeEnAttenteDePose(statut)) {
+      dateFin = '';
+    } else {
+      const reference = datePose || (historique.length ? dateDebut : '');
+      const aRecalculer = dates.dateFin !== undefined || !acte.dateFin
+        || reference !== (acte.datePose || (historique.length ? acte.dateDebut : ''))
+        || duree !== acte.duree || (dureeUnit || 'jours') !== (acte.dureeUnit || 'jours');
+      if (reference && aRecalculer) {
+        dateFin = ActeUtils.replayDateFin(
+          reference,
+          historique[0]?.dureeInitiale || duree,
+          historique[0]?.dureeInitialeUnit || dureeUnit || 'jours',
+          historique
+        ) || acte.dateFin;
+      }
+    }
+    return { dateDebut, datePose, dateFin, duree, dureeUnit, statut };
   },
 
   calculateProlongation: (

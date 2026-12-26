@@ -26,6 +26,7 @@ import {
 import { useUserStore } from '@/stores/useUserStore';
 import { repairArchiveState } from '@/utils/archiveState';
 import { buildResultatLookup } from '@/utils/archiveStateIO';
+import { nouvelIdEnquete } from '@/utils/dataSync/deletedEnqueteScope';
 import throttle from 'lodash/throttle';
 import { docServerKey } from '@/lib/web/folderUpload';
 import { dedupeDocuments } from '@/utils/documents/dedupeDocuments';
@@ -525,11 +526,10 @@ export const useEnquetesStore = create<EnquetesState>((set, get) => ({
   // ────────────────────────────────────────────
 
   addEnquete: (data: NewEnqueteData): Enquete => {
-    const maxId = _enquetesRef.reduce((max, e) => Math.max(max, e.id || 0), 0);
     const now = new Date().toISOString();
     const baseEnquete: Enquete = {
       ...data,
-      id: maxId + 1,
+      id: nouvelIdEnquete(_enquetesRef),
       dateCreation: now,
       dateMiseAJour: now,
       statut: 'en_cours',
@@ -881,7 +881,7 @@ export const useEnquetesStore = create<EnquetesState>((set, get) => ({
     if (manager.getSyncMode(targetContentieuxId) !== 'read_write') return false;
 
     const targetEnquetes = manager.getEnquetes(targetContentieuxId);
-    const newId = targetEnquetes.reduce((m, e) => Math.max(m, e.id || 0), 0) + 1;
+    const newId = nouvelIdEnquete(targetEnquetes);
 
     const transferred: Enquete = {
       ...original,
