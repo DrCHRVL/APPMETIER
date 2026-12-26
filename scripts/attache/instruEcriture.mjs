@@ -15,7 +15,7 @@
  */
 import { attacheTj, writeVault, withFileLock } from './store.mjs'
 import { encryptJson } from './crypto.mjs'
-import { instructionVaultsDuGroupe } from './instru.mjs'
+import { instructionVaultsDuGroupe, fusionnerCoffres } from './instru.mjs'
 import { natinfEntry } from './natinf.mjs'
 
 function authorOf(keys) {
@@ -113,13 +113,24 @@ export async function mutateInstruction(keys, numero, fn) {
 
 async function mutateInstructionLocked(keys, numero, fn) {
   const vaults = loadVaults(keys)
+  // Cible résolue sur la vue FUSIONNÉE (celle des lectures) : un dossier
+  // supprimé dont un coffre garde encore une copie n'est pas ressuscité, et la
+  // copie périmée d'un dossier renuméroté ne répond plus à son ancien numéro.
+  const { vivants, supprimes } = fusionnerCoffres(vaults)
+  const cibles = vivants.filter((d) => matchNumero(d, numero))
+  if (!cibles.length) {
+    if (supprimes.some((d) => matchNumero(d, numero))) {
+      throw new Error(`Dossier d'instruction ${numero} supprimé — aucune écriture possible (voir instru_lister)`)
+    }
+    throw new Error(`Dossier d'instruction ${numero} introuvable — voir instru_lister`)
+  }
+  if (cibles.length > 1) throw new Error(`Numéro ${numero} ambigu : ${cibles.length} dossiers d'instruction distincts — préciser le n° d'instruction`)
+  const id = cibles[0].id
+  // Toutes les copies de CE dossier (par id), quel que soit leur numéro.
   const hits = []
   for (const v of vaults) {
-    for (const d of v.payload?.dossiers || []) if (matchNumero(d, numero)) hits.push({ v, d })
+    for (const d of v.payload?.dossiers || []) if (d?.id === id) hits.push({ v, d })
   }
-  if (!hits.length) throw new Error(`Dossier d'instruction ${numero} introuvable — voir instru_lister`)
-  const ids = new Set(hits.map((h) => h.d.id))
-  if (ids.size > 1) throw new Error(`Numéro ${numero} ambigu : ${ids.size} dossiers d'instruction distincts — préciser le n° d'instruction`)
   const time = (d) => Date.parse(d.dateMiseAJour || d.dateCreation || '') || 0
   hits.sort((a, b) => time(b.d) - time(a.d))
   const dossier = structuredClone(hits[0].d)
@@ -291,6 +302,31 @@ function cleNom(s) {
     .split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ')
 }
 
+/**
+ * Noms de famille marqués par la convention des pièces (mot en MAJUSCULES) :
+ * « MARTIN Paul » → {martin}. Vide si le nom n'en porte pas (« Paul Martin »).
+ */
+function nomsDeFamille(s) {
+  return new Set(String(s || '').split(/[^A-Za-zÀ-ÖØ-öø-ÿ0-9'-]+/)
+    .filter((m) => m.length > 1 && m === m.toUpperCase() && m !== m.toLowerCase())
+    .map(normNom))
+}
+
+/**
+ * Même personne SANS doute possible : mêmes mots dans le même ordre, ou mêmes
+ * mots dans un autre ordre sans contradiction sur le nom de famille. « Paul
+ * Martin » = « MARTIN Paul », mais « Mohamed ALI » ≠ « Ali MOHAMED » : les deux
+ * portent un nom de famille en capitales, et ce n'est pas le même.
+ */
+function memePersonneSure(a, b) {
+  if (normNom(a) === normNom(b)) return true
+  if (cleNom(a) !== cleNom(b)) return false
+  const fa = nomsDeFamille(a)
+  const fb = nomsDeFamille(b)
+  if (!fa.size || !fb.size) return true
+  return fa.size === fb.size && [...fa].every((x) => fb.has(x))
+}
+
 /** Élément d'une liste par id exact, ou par nom (personnes) — erreur sinon. */
 function findIn(list, ref, quoi) {
   const arr = list || []
@@ -425,9 +461,14 @@ export async function misEnExamenInstruction(keys, a) {
       if (dup) throw new Error(`« ${ident.nom} » est déjà mis en examen (id ${dup.id})`)
       // Réflexe anti-doublon : un suspect du même nom est PROMU, jamais recréé à côté.
       let suspect = a.depuisSuspect ? findIn(d.suspects, a.depuisSuspect, 'Suspect') : null
-      if (!suspect) {
+      if (!suspect && a.sansPromotion !== true) {
         const homonymes = (d.suspects || []).filter((x) => cleNom(x.nom) === cleNom(ident.nom))
         if (homonymes.length > 1) throw new Error(`Plusieurs suspects « ${ident.nom} » (ids ${homonymes.map((x) => x.id).join(', ')}) — préciser depuisSuspect`)
+        if (homonymes.length && !memePersonneSure(homonymes[0].nom, ident.nom)) {
+          // Mêmes mots, noms de famille inversés : peut-être une autre personne.
+          // Ne rien retirer d'office — c'est au magistrat de trancher.
+          throw new Error(`Suspect « ${homonymes[0].nom} » (id ${homonymes[0].id}) : mêmes mots que « ${ident.nom} » mais nom de famille différent — depuisSuspect:"${homonymes[0].id}" pour le promouvoir, ou sansPromotion:true s'il s'agit d'une autre personne`)
+        }
         suspect = homonymes[0] || null
       }
       const mex = {

@@ -140,6 +140,17 @@ r = await call('instru_mis_en_examen', {
 })
 const martin = r.json.misEnExamen
 attendu('suspect homonyme promu sans depuisSuspect', !r.err && r.json.suspectRetire === 'MARTIN Paul' && !!r.json.promotionAutomatique, r.text.slice(0, 300))
+// Mêmes mots, noms de famille inversés : peut-être deux personnes — jamais de promotion d'office.
+r = await call('instru_element', { numero: 'JIRS AC 26/01', collection: 'suspects', operation: 'ajouter', champs: { nom: 'Ali MOHAMED' } })
+attendu('suspect Ali MOHAMED ajouté', !r.err, r.text.slice(0, 200))
+r = await call('instru_mis_en_examen', { numero: 'JIRS AC 26/01', operation: 'ajouter', nom: 'Mohamed ALI' })
+attendu('noms de famille inversés : ajout refusé, rien retiré', r.err && /sansPromotion/.test(r.text), r.text.slice(0, 300))
+r = await call('instru_mis_en_examen', { numero: 'JIRS AC 26/01', operation: 'ajouter', nom: 'Mohamed ALI', sansPromotion: true })
+attendu('sansPromotion : MEX créé, suspect conservé', !r.err && !r.json.suspectRetire, r.text.slice(0, 300))
+r = await call('instru_mis_en_examen', { numero: 'JIRS AC 26/01', operation: 'supprimer', id: 'Mohamed ALI' })
+attendu('nettoyage : MEX Mohamed ALI retiré', !r.err, r.text.slice(0, 200))
+r = await call('instru_element', { numero: 'JIRS AC 26/01', collection: 'suspects', operation: 'supprimer', id: 'Ali MOHAMED' })
+attendu('nettoyage : suspect Ali MOHAMED retiré', !r.err, r.text.slice(0, 200))
 attendu('chefs : NATINF → qualification', martin?.infractions?.[0]?.qualification === 'IMPORTATION NON AUTORISEE DE STUPEFIANTS' && martin.infractions.length === 2)
 attendu('placement DP : fin 31/05 (de date à date)', martin?.mesureSurete?.periodes?.[0]?.dateFin === '2026-05-31', JSON.stringify(martin?.mesureSurete))
 r = await call('instru_mis_en_examen', { numero: 'JIRS AC 26/01', operation: 'modifier', cible: 'martin', mesure: { type: 'detenu', dureeMois: 4, prolongation: true }, dmlAjouter: { dateDepot: '2026-06-05' } })

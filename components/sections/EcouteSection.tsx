@@ -198,10 +198,9 @@ export const EcouteSection = React.memo(({ enquete, onUpdate, isEditing }: Ecout
   const ECOUTE_PROLONG_UNIT = 'mois' as const;
 
   const handleRetirerProlongation = () => {
-    if (!onUpdate || !enquete || !validationEcouteId || !enquete.ecoutes) return;
-    const updated = enquete.ecoutes.map(a =>
-      a.id === validationEcouteId ? { ...a, ...ActeUtils.cancelPendingProlongation(a) } : a
-    );
+    if (!onUpdate || !enquete || !validationEcouteId) return false;
+    const updated = ActeUtils.cancelPendingInList(enquete.ecoutes, validationEcouteId);
+    if (!updated) return false;
     onUpdate(enquete.id, { ecoutes: updated });
   };
 

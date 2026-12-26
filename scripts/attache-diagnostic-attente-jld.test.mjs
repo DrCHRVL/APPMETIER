@@ -47,6 +47,10 @@ fs.writeFileSync(path.join(DATA_DIR, 'vaults', 'ctx-crimorg.json'), JSON.stringi
         // vraie attente : prolongation demandée il y a 3 jours
         { id: 103, numero: '0600000003', statut: 'prolongation_pending', dateDebut: jour(27), dateFin: jour(-3), duree: '30',
           prolongationRequestedAt: ilYa(3), prolongationData: { dateDebut: jour(-3), duree: '30' } },
+        // attente ANCIENNE, mise en attente avant l'horodatage des demandes :
+        // repli de l'app sur la date de dernière prolongation (40 j), approx
+        { id: 108, numero: '0600000008', statut: 'prolongation_pending', dateDebut: jour(70), dateFin: jour(-5), duree: '30',
+          prolongationDate: jour(40), prolongationData: { dateDebut: jour(-5), duree: '30' } },
         // terminé, mais demande de prolongation jamais clôturée (marqueur resté)
         { id: 105, numero: '0600000005', statut: 'termine', dateDebut: jour(80), dateFin: jour(50), duree: '30',
           prolongationRequestedAt: ilYa(52), prolongationData: { dateDebut: jour(50), duree: '30' } },
@@ -103,10 +107,16 @@ attendu('demande non clôturée sur un acte terminé : libellé « donnée à ne
   inco.some((i) => i.includes('« 0600000005 »') && i.includes('donnée à nettoyer : demande JLD non clôturée sur un acte « termine »'))
   && !attenteSur('0600000005'), JSON.stringify(inco))
 
+attendu('attente sans date de demande : repli sur la dernière prolongation, marquée approx',
+  acte('0600000008').attenteJldJours === 40 && acte('0600000008').attenteJldApprox === true, JSON.stringify(acte('0600000008')))
+attendu('attente sans date de demande : alerte émise (estimée)',
+  inco.some((i) => i.includes('« 0600000008 »') && i.includes('environ 40 j') && i.includes('estimée')), JSON.stringify(inco))
+attendu('date de demande connue : pas de marque approx', acte('0600000003').attenteJldApprox === undefined)
+
 // Mêmes actes en attente JLD que verifier_completude (qui lit le statut).
 const enAttenteDiag = diag.delais.actes.filter((a) => /_pending$/.test(a.statut) && a.statut !== 'pose_pending').length
 const enAttenteVerif = verifierCompletude(keys, '2026/700').findings.filter((f) => f.startsWith('🕐')).length
-attendu('mêmes actes en attente JLD que verifier_completude', enAttenteDiag === 3 && enAttenteVerif === 3, `diagnostic ${enAttenteDiag}, verifier ${enAttenteVerif}`)
+attendu('mêmes actes en attente JLD que verifier_completude', enAttenteDiag === 4 && enAttenteVerif === 4, `diagnostic ${enAttenteDiag}, verifier ${enAttenteVerif}`)
 attendu('attenteJldJours renseigné uniquement sur ces actes', diag.delais.actes.filter((a) => a.attenteJldJours != null).length === enAttenteDiag)
 
 fs.rmSync(SCRATCH, { recursive: true, force: true })

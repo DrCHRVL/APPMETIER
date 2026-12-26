@@ -938,7 +938,8 @@ export function diagnostiquerAffichage(keys, numero) {
  * depuis la demande en attente (prolongationRequestedAt / autorisationRequestedAt,
  * dates UTC comme verifier_completude). null pour tout autre statut : ces
  * horodatages restent sur l'acte après la décision du JLD et ne prouvent
- * aucune attente.
+ * aucune attente. Sans date de demande, repli de l'app (date de dernière
+ * prolongation / début, ou création de l'acte) et `attenteJldApprox: true`.
  * `cadre` distingue préliminaire (délais TSE serrés) et instruction.
  */
 export function diagnostiquerDossier(keys, numero) {
@@ -963,11 +964,28 @@ export function diagnostiquerDossier(keys, numero) {
     const t = Date.parse(String(iso || '').slice(0, 10))
     return Number.isFinite(t) ? Math.round((aujourdhui - t) / 86_400_000) : null
   }
-  // Seul le STATUT dit qu'un acte attend le JLD.
-  const attenteJld = (a) =>
-    a.statut === 'prolongation_pending' ? joursCalendairesDepuis(a.prolongationRequestedAt)
-      : a.statut === 'autorisation_pending' ? joursCalendairesDepuis(a.autorisationRequestedAt)
-      : null
+  // Seul le STATUT dit qu'un acte attend le JLD. Sans date de demande (actes
+  // mis en attente avant que l'app ne l'enregistre), même repli que l'app
+  // (getProlongationRequestDate / getAutorisationRequestDate), marqué `approx`.
+  const premiereDate = (...vals) => {
+    for (const v of vals) {
+      const j = joursCalendairesDepuis(v)
+      if (j != null) return j
+    }
+    return null
+  }
+  const dateDeId = (id) => (typeof id === 'number' && id > 1e12 ? new Date(id).toISOString() : null)
+  const attenteJld = (a) => {
+    if (a.statut === 'prolongation_pending') {
+      const exact = joursCalendairesDepuis(a.prolongationRequestedAt)
+      return exact != null ? { jours: exact, approx: false } : { jours: premiereDate(a.prolongationDate, a.dateDebut), approx: true }
+    }
+    if (a.statut === 'autorisation_pending') {
+      const exact = joursCalendairesDepuis(a.autorisationRequestedAt)
+      return exact != null ? { jours: exact, approx: false } : { jours: premiereDate(a.dateDebut, dateDeId(a.id)), approx: true }
+    }
+    return { jours: null, approx: false }
+  }
 
   const actes = []
   const collect = (kind, list, labelOf) => {
@@ -980,7 +998,7 @@ export function diagnostiquerDossier(keys, numero) {
         nbProlongations: (a.prolongationsHistory || []).length,
         dateDebut: a.dateDebut || null, dateFin: a.dateFin || null,
         expire: fin ? jours(fin) : null, // >0 = dépassé de N jours ; <0 = dans N jours
-        attenteJldJours: attenteJld(a),
+        ...(({ jours, approx }) => ({ attenteJldJours: jours, ...(approx && jours != null ? { attenteJldApprox: true } : {}) }))(attenteJld(a)),
         // Marqueurs d'une demande de prolongation ouverte, effacés quand le
         // JLD statue ou que la demande est retirée : restés sur un acte qui
         // n'est plus en attente, c'est une donnée à nettoyer.
@@ -999,7 +1017,7 @@ export function diagnostiquerDossier(keys, numero) {
       incoherences.push(`${a.kind} « ${a.label} » : échéance dépassée de ${a.expire} j mais toujours « en cours »`)
     }
     if (a.attenteJldJours != null && a.attenteJldJours > 15) {
-      incoherences.push(`${a.kind} « ${a.label} » : en attente JLD depuis ${a.attenteJldJours} j`)
+      incoherences.push(`${a.kind} « ${a.label} » : en attente JLD depuis ${a.attenteJldApprox ? 'environ ' : ''}${a.attenteJldJours} j${a.attenteJldApprox ? ' (date de demande non enregistrée — estimée)' : ''}`)
     }
     if (a.demandeNonCloturee) {
       incoherences.push(`${a.kind} « ${a.label} » : donnée à nettoyer : demande JLD non clôturée sur un acte « ${a.statut} » (ce n'est pas une attente JLD)`)
@@ -1027,8 +1045,8 @@ export function diagnostiquerDossier(keys, numero) {
     // remontera pas chez le magistrat (id tombé, collision d'id, archivage).
     synchronisation: checkAffichage(data, e),
     delais: {
-      actes: actes.map(({ kind, label, statut, dureeCumuleeJours, nbProlongations, expire, attenteJldJours }) =>
-        ({ kind, label, statut, dureeCumuleeJours, nbProlongations, joursAvantEcheance: expire == null ? null : -expire, attenteJldJours })),
+      actes: actes.map(({ kind, label, statut, dureeCumuleeJours, nbProlongations, expire, attenteJldJours, attenteJldApprox }) =>
+        ({ kind, label, statut, dureeCumuleeJours, nbProlongations, joursAvantEcheance: expire == null ? null : -expire, attenteJldJours, ...(attenteJldApprox ? { attenteJldApprox } : {}) })),
     },
     coherence: {
       actesTotal: actes.length,
