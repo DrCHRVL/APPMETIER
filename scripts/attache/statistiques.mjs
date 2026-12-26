@@ -81,7 +81,7 @@ export function moisDePeriode(du, au) {
   const out = []
   let [y, m] = [Number(du.slice(0, 4)), Number(du.slice(5, 7))]
   const fin = au.slice(0, 7)
-  while (out.length < 60) {
+  while (out.length <= 60) { // une de plus que le plafond : periodeNormalisee le détecte
     const key = `${y}-${String(m).padStart(2, '0')}`
     out.push(key)
     if (key >= fin) break

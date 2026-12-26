@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
-import { Enquete, GeolocData, DateManagerData, ProlongationHistoryEntry } from '@/types/interfaces';
+import { Enquete, GeolocData, DateManagerData, DureeActeUnit, ProlongationHistoryEntry } from '@/types/interfaces';
 import ProgressBar from '../ProgressBar';
 import { CollapsibleDescription } from '../ui/CollapsibleDescription';
 import { Edit, X, Clock, Hourglass, ArrowDown, Plus, FileText, ChevronDown, ChevronUp, Ban, Bell, BellOff } from 'lucide-react';
@@ -8,7 +8,7 @@ import { ProlongationModal } from '../modals/ProlongationModal';
 import { PoseActeModal } from '../modals/PoseActeModal';
 import { ProlongationValidationModal } from '../modals/ProlongationValidationModal';
 import { AutorisationValidationModal } from '../modals/AutorisationValidationModal';
-import { ActeUtils, getStatutBadgeProps, trackDeletedActeId, isActeEnAttenteDePose, isAlerteCoupee, toggleAlertesCoupees } from '@/utils/acteUtils';
+import { ActeUtils, formatDuree, getStatutBadgeProps, trackDeletedActeId, isActeEnAttenteDePose, isAlerteCoupee, toggleAlertesCoupees } from '@/utils/acteUtils';
 import { useToast } from '@/contexts/ToastContext';
 import { DateUtils } from '@/utils/dateUtils';
 import { Badge } from '@/components/ui/badge';
@@ -193,7 +193,7 @@ export const GeolocSection = React.memo(({ enquete, onUpdate, isEditing }: Geolo
     onUpdate(enquete.id, { geolocalisations: updated });
   };
 
-  const handleValidateProlongation = (date: string, duration: string, dureeUnit?: 'jours' | 'mois') => {
+  const handleValidateProlongation = (date: string, duration: string, dureeUnit?: DureeActeUnit) => {
     if (!onUpdate || !enquete || !validationGeolocId || !enquete.geolocalisations) return;
     const pUnit = dureeUnit || GEOLOC_PROLONG_UNIT;
 
@@ -513,9 +513,9 @@ export const GeolocSection = React.memo(({ enquete, onUpdate, isEditing }: Geolo
                           <span className="font-medium">Prolongation {index + 1}: </span>
                           <span>{DateUtils.formatDate(entry.date)}</span>
                           <span className="mx-1">•</span> 
-                          <span>{entry.dureeAjoutee} {entry.dureeUnit === 'mois' ? 'mois' : 'jours'}</span>
+                          <span>{formatDuree(entry.dureeAjoutee, entry.dureeUnit)}</span>
                           <span className="mx-1">•</span>
-                          <span>Durée précédente: {entry.dureeInitiale} {(entry.dureeInitialeUnit || 'jours') === 'mois' ? 'mois' : 'jours'}</span>
+                          <span>Durée précédente: {formatDuree(entry.dureeInitiale, entry.dureeInitialeUnit)}</span>
                         </div>
                         {isEditing && (
                           <Button
@@ -653,7 +653,7 @@ export const GeolocSection = React.memo(({ enquete, onUpdate, isEditing }: Geolo
                               <span className="font-medium">Prolongation {index + 1}: </span>
                               <span>{DateUtils.formatDate(entry.date)}</span>
                               <span className="mx-1">•</span>
-                              <span>{entry.dureeAjoutee} {entry.dureeUnit === 'mois' ? 'mois' : 'jours'}</span>
+                              <span>{formatDuree(entry.dureeAjoutee, entry.dureeUnit)}</span>
                             </div>
                           ))}
                         </div>

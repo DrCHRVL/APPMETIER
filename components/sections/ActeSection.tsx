@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
-import { Enquete, AutreActe, DateManagerData, ProlongationHistoryEntry } from '@/types/interfaces';
+import { Enquete, AutreActe, DateManagerData, DureeActeUnit, ProlongationHistoryEntry } from '@/types/interfaces';
 import ProgressBar from '../ProgressBar';
 import { CollapsibleDescription } from '../ui/CollapsibleDescription';
 import { Edit, X, Clock, Hourglass, ArrowDown, Plus, FileText, ChevronDown, ChevronUp, Info, Ban, Bell, BellOff } from 'lucide-react';
@@ -8,7 +8,7 @@ import { ProlongationModal } from '../modals/ProlongationModal';
 import { PoseActeModal } from '../modals/PoseActeModal';
 import { ProlongationValidationModal } from '../modals/ProlongationValidationModal';
 import { AutorisationValidationModal } from '../modals/AutorisationValidationModal';
-import { ActeUtils, getStatutBadgeProps, trackDeletedActeId, isActeEnAttenteDePose, isAlerteCoupee, toggleAlertesCoupees } from '@/utils/acteUtils';
+import { ActeUtils, formatDuree, getStatutBadgeProps, trackDeletedActeId, isActeEnAttenteDePose, isAlerteCoupee, toggleAlertesCoupees } from '@/utils/acteUtils';
 import { DateUtils } from '@/utils/dateUtils';
 import { Badge } from '@/components/ui/badge';
 import { ActeModal } from '../modals/ActeModal';
@@ -222,7 +222,7 @@ export const ActeSection = React.memo(({ enquete, onUpdate, isEditing }: ActeSec
     onUpdate(enquete.id, { actes: updated });
   };
 
-  const handleValidateProlongation = (date: string, duration: string, dureeUnit?: 'jours' | 'mois') => {
+  const handleValidateProlongation = (date: string, duration: string, dureeUnit?: DureeActeUnit) => {
     if (!onUpdate || !enquete || !validationActeId) return;
 
     const updatedActes = enquete.actes.map(acte => {
@@ -539,7 +539,7 @@ export const ActeSection = React.memo(({ enquete, onUpdate, isEditing }: ActeSec
             )}
             <div className="mt-1 text-xs text-gray-600">
               {acte.statut === 'autorisation_pending' && (
-                <p>En attente d'autorisation JLD • Durée prévue: {acte.duree || 0} {acte.dureeUnit === 'mois' ? 'mois' : 'jours'}</p>
+                <p>En attente d'autorisation JLD • Durée prévue: {formatDuree(acte.duree || '0', acte.dureeUnit)}</p>
               )}
             </div>
             {hasHistoryEntries && (
@@ -568,9 +568,9 @@ export const ActeSection = React.memo(({ enquete, onUpdate, isEditing }: ActeSec
                           <span className="font-medium">Prolongation {index + 1}: </span>
                           <span>{DateUtils.formatDate(entry.date)}</span>
                           <span className="mx-1">•</span> 
-                          <span>{entry.dureeAjoutee} {entry.dureeUnit === 'mois' ? 'mois' : 'jours'}</span>
+                          <span>{formatDuree(entry.dureeAjoutee, entry.dureeUnit)}</span>
                           <span className="mx-1">•</span>
-                          <span>Durée précédente: {entry.dureeInitiale} {entry.dureeInitialeUnit === 'mois' ? 'mois' : 'jours'}</span>
+                          <span>Durée précédente: {formatDuree(entry.dureeInitiale, entry.dureeInitialeUnit)}</span>
                         </div>
                         {isEditing && (
                           <Button
@@ -715,7 +715,7 @@ export const ActeSection = React.memo(({ enquete, onUpdate, isEditing }: ActeSec
                               <span className="font-medium">Prolongation {index + 1}: </span>
                               <span>{DateUtils.formatDate(entry.date)}</span>
                               <span className="mx-1">•</span> 
-                              <span>{entry.dureeAjoutee} {entry.dureeUnit === 'mois' ? 'mois' : 'jours'}</span>
+                              <span>{formatDuree(entry.dureeAjoutee, entry.dureeUnit)}</span>
                             </div>
                           ))}
                         </div>
@@ -756,7 +756,7 @@ export const ActeSection = React.memo(({ enquete, onUpdate, isEditing }: ActeSec
       {(() => {
         const acteToValidate = enquete.actes.find(a => a.id === validationActeId);
         const cfg = acteToValidate ? AUTRE_ACTE_TYPES[acteToValidate.type as AutreActeTypeKey] : null;
-        const pUnit = cfg?.prolongationDureeUnit as 'jours' | 'mois' | undefined ?? acteToValidate?.dureeUnit ?? 'jours';
+        const pUnit = cfg?.prolongationDureeUnit ?? acteToValidate?.dureeUnit ?? 'jours';
         const pDuree = cfg?.prolongationDuree !== undefined ? String(cfg.prolongationDuree) : undefined;
         return (
           <ProlongationValidationModal

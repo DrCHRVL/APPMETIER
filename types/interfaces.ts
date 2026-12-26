@@ -36,13 +36,16 @@ export type ActeStatus =
   | 'autorisation_pending'
   | 'refuse';
 
+/** Unité de durée d'un acte. « heures » : IMSI-catcher interceptions (48 h, art. 706-95-4 CPP). */
+export type DureeActeUnit = 'jours' | 'mois' | 'heures';
+
 // Interface de base pour tous les actes
 interface BaseActe {
   id: number;
   dateDebut: string;
   dateFin: string;
   duree: string;
-  dureeUnit?: 'jours' | 'mois'; // Si absent = 'jours' (rétrocompatibilité)
+  dureeUnit?: DureeActeUnit; // Si absent = 'jours' (rétrocompatibilité)
   maxProlongations?: number;     // Nb max de prolongations légales (undefined = pas de limite fixe)
   datePose?: string;
   statut: ActeStatus;
@@ -113,8 +116,8 @@ export interface ProlongationHistoryEntry {
   date: string;              // Date de la prolongation
   dureeAjoutee: string;      // Durée ajoutée (valeur dans l'unité ci-dessous)
   dureeInitiale: string;     // Durée avant cette prolongation
-  dureeUnit?: 'jours' | 'mois'; // Unité de la prolongation (si absent = 'jours')
-  dureeInitialeUnit?: 'jours' | 'mois'; // Unité de la durée initiale (si absent = celle de l'acte)
+  dureeUnit?: DureeActeUnit; // Unité de la prolongation (si absent = 'jours')
+  dureeInitialeUnit?: DureeActeUnit; // Unité de la durée initiale (si absent = celle de l'acte)
 }
 
 // Interface pour les documents attachés à une enquête
@@ -435,7 +438,7 @@ export interface DateManagerData {
   dateFin?: string;
   datePose?: string;
   duree: string;
-  dureeUnit?: 'jours' | 'mois';
+  dureeUnit?: DureeActeUnit;
   maxProlongations?: number;
   updatedStatut?: ActeStatus;
 }

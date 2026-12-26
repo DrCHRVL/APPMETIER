@@ -341,7 +341,14 @@ export async function importerEntraide(keys, { demandes = [], autorites = [] }) 
           ? data.demandes.find((x) => x.origine && x.origine.onglet === String(brut.origine.onglet) && x.origine.ligne === Number(brut.origine.ligne))
           : null
         if (ex) {
-          Object.assign(ex, { ...d, id: ex.id, creeLe: ex.creeLe, creePar: ex.creePar })
+          // Les événements saisis depuis le premier import sont gardés.
+          const cle = (e) => `${e.type}|${e.date}`
+          const connus = new Set(ex.evenements.map(cle))
+          const evenements = [...ex.evenements, ...d.evenements.filter((e) => !connus.has(cle(e)))]
+          Object.assign(ex, {
+            ...d, evenements, id: ex.id, creeLe: ex.creeLe, creePar: ex.creePar,
+            objet: d.objet || ex.objet, mesures: d.mesures?.length ? d.mesures : ex.mesures,
+          })
           majs++
         } else {
           data.demandes.push(d)

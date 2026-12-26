@@ -24,7 +24,11 @@ export async function extractTextByName(plain, name, { max = 200_000 } = {}) {
     if (res.ok) return { ok: true, ...bound(res.texte), source: res.source }
     return { ok: false, error: res.error, scanned: res.scanned }
   }
-  if (/\.(txt|html?|md|markdown|csv|json|eml)$/.test(lower)) {
+  // Texte brut : les sauts de ligne sont gardés (un CSV aplati est illisible).
+  if (/\.(txt|md|markdown|csv|json|eml)$/.test(lower)) {
+    return { ok: true, ...bound(plain.toString('utf8')) }
+  }
+  if (/\.html?$/.test(lower)) {
     return { ok: true, ...bound(plain.toString('utf8').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')) }
   }
   if (isOfficeExt(lower)) {

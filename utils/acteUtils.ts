@@ -1,4 +1,4 @@
-import { GeolocData, EcouteData, AutreActe, ActeStatus, Enquete, ModificationEntry } from '@/types/interfaces';
+import { GeolocData, EcouteData, AutreActe, ActeStatus, Enquete, ModificationEntry, DureeActeUnit } from '@/types/interfaces';
 import { DateUtils } from './dateUtils';
 import { SiralBridge } from './siralBridge';
 import { deletedIdsSyncService } from './dataSync/DeletedIdsSyncService';
@@ -164,7 +164,7 @@ export function getStatutBadgeProps(statut: ActeStatus): { label: string; classN
 }
 
 // Helper : calcule la date de fin selon l'unité de l'acte (jours ou mois calendaires)
-function endDateForActe(startDate: string, duree: string, dureeUnit?: 'jours' | 'mois'): string {
+function endDateForActe(startDate: string, duree: string, dureeUnit?: DureeActeUnit): string {
   return DateUtils.calculateEndDateWithUnit(startDate, duree, dureeUnit || 'jours');
 }
 
@@ -224,10 +224,11 @@ export function getAutorisationRequestDate(
 }
 
 // Helper : libellé d'une durée pour affichage
-export function formatDuree(value: string, unit?: 'jours' | 'mois'): string {
+export function formatDuree(value: string, unit?: DureeActeUnit): string {
   const n = parseInt(value, 10);
-  if (isNaN(n)) return `${value} ${unit === 'mois' ? 'mois' : 'jours'}`;
-  if (unit === 'mois') return n === 1 ? '1 mois' : `${n} mois`;
+  if (isNaN(n)) return `${value} ${unit || 'jours'}`;
+  if (unit === 'mois') return `${n} mois`;
+  if (unit === 'heures') return n === 1 ? '1 heure' : `${n} heures`;
   return n === 1 ? '1 jour' : `${n} jours`;
 }
 
@@ -252,8 +253,8 @@ export const ActeUtils = {
   replayDateFin: (
     datePose: string,
     dureeInitiale: string,
-    dureeInitialeUnit: 'jours' | 'mois',
-    prolongations: Array<{ dureeAjoutee: string; dureeUnit?: 'jours' | 'mois' }>
+    dureeInitialeUnit: DureeActeUnit,
+    prolongations: Array<{ dureeAjoutee: string; dureeUnit?: DureeActeUnit }>
   ): string => {
     // Date de fin après la durée initiale
     let dateFin = endDateForActe(datePose, dureeInitiale, dureeInitialeUnit);
@@ -269,8 +270,8 @@ export const ActeUtils = {
   acte: Acte,
   prolongationDate: string,
   prolongationDuration: string,
-  prolongationDureeUnit?: 'jours' | 'mois',
-  updatedHistory?: Array<{ dureeAjoutee: string; dureeUnit?: 'jours' | 'mois' }>
+  prolongationDureeUnit?: DureeActeUnit,
+  updatedHistory?: Array<{ dureeAjoutee: string; dureeUnit?: DureeActeUnit }>
 ): ProlongationResult => {
   try {
     const acteDureeUnit = acte.dureeUnit || 'jours';

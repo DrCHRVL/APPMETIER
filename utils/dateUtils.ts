@@ -1,5 +1,6 @@
-import { format, differenceInDays, addDays, addMonths, isBefore, isAfter, parseISO } from 'date-fns';
+import { format, differenceInDays, differenceInCalendarDays, addDays, addMonths, isBefore, isAfter, parseISO } from 'date-fns';
 import { fr } from 'date-fns/locale';
+import type { DureeActeUnit } from '@/types/interfaces';
 
 export const DateUtils = {
   formatDate: (date: Date | string | null): string => {
@@ -37,7 +38,9 @@ export const DateUtils = {
       const t = typeof target === 'string' ? parseISO(target) : target;
       const f = typeof from === 'string' ? parseISO(from) : from;
       if (isNaN(t.getTime()) || isNaN(f.getTime())) return 0;
-      return differenceInDays(t, f);
+      // Jours CALENDAIRES : `differenceInDays` tronque selon l'heure, un acte
+      // expirant demain donnait 0 l'après-midi et l'alerte de la veille sautait.
+      return differenceInCalendarDays(t, f);
     } catch (error) {
       console.error('Error calculating signed days:', error);
       return 0;
@@ -126,8 +129,9 @@ export const DateUtils = {
     }
   },
 
-  // Calcule la date de fin selon l'unité : 'jours' (addDays) ou 'mois' (addMonths calendaires)
-  calculateEndDateWithUnit: (startDate: string, value: string, unit: 'jours' | 'mois'): string => {
+  // Calcule la date de fin selon l'unité : 'jours' (addDays), 'mois' (addMonths calendaires)
+  // ou 'heures' (÷ 24, arrondi au jour supérieur : les actes ne portent que des dates)
+  calculateEndDateWithUnit: (startDate: string, value: string, unit: DureeActeUnit): string => {
     try {
       if (!startDate || !value) return '';
       const n = parseInt(value, 10);
@@ -135,7 +139,7 @@ export const DateUtils = {
       if (unit === 'mois') {
         return DateUtils.addCalendarMonths(startDate, n);
       }
-      return DateUtils.calculateActeEndDate(startDate, value);
+      return DateUtils.calculateActeEndDate(startDate, String(unit === 'heures' ? Math.ceil(n / 24) : n));
     } catch (error) {
       console.error('Error in calculateEndDateWithUnit:', error);
       return '';

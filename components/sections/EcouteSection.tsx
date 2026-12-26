@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
-import { Enquete, EcouteData, GeolocData, DateManagerData, ProlongationHistoryEntry } from '@/types/interfaces';
+import { Enquete, EcouteData, GeolocData, DateManagerData, DureeActeUnit, ProlongationHistoryEntry } from '@/types/interfaces';
 import ProgressBar from '../ProgressBar';
 import { CollapsibleDescription } from '../ui/CollapsibleDescription';
 import { Edit, X, Clock, Hourglass, ArrowDown, Plus, FileText, ChevronDown, ChevronUp, Copy, Ban, Bell, BellOff } from 'lucide-react';
@@ -8,7 +8,7 @@ import { ProlongationModal } from '../modals/ProlongationModal';
 import { PoseActeModal } from '../modals/PoseActeModal';
 import { ProlongationValidationModal } from '../modals/ProlongationValidationModal';
 import { AutorisationValidationModal } from '../modals/AutorisationValidationModal';
-import { ActeUtils, getStatutBadgeProps, trackDeletedActeId, isActeEnAttenteDePose, isAlerteCoupee, toggleAlertesCoupees } from '@/utils/acteUtils';
+import { ActeUtils, formatDuree, getStatutBadgeProps, trackDeletedActeId, isActeEnAttenteDePose, isAlerteCoupee, toggleAlertesCoupees } from '@/utils/acteUtils';
 import { useToast } from '@/contexts/ToastContext';
 import { DateUtils } from '@/utils/dateUtils';
 import { Badge } from '@/components/ui/badge';
@@ -205,7 +205,7 @@ export const EcouteSection = React.memo(({ enquete, onUpdate, isEditing }: Ecout
     onUpdate(enquete.id, { ecoutes: updated });
   };
 
-  const handleValidateProlongation = (date: string, duration: string, dureeUnit?: 'jours' | 'mois') => {
+  const handleValidateProlongation = (date: string, duration: string, dureeUnit?: DureeActeUnit) => {
     if (!onUpdate || !enquete || !validationEcouteId || !enquete.ecoutes) return;
     const pUnit = dureeUnit || ECOUTE_PROLONG_UNIT;
 
@@ -560,7 +560,7 @@ export const EcouteSection = React.memo(({ enquete, onUpdate, isEditing }: Ecout
             />
             <div className="mt-1 text-xs text-gray-600">
               {ecoute.statut === 'autorisation_pending' && (
-                <p>En attente d'autorisation JLD • Durée prévue: {ecoute.duree || 0} {ecoute.dureeUnit === 'mois' ? 'mois' : 'jours'}</p>
+                <p>En attente d'autorisation JLD • Durée prévue: {formatDuree(ecoute.duree || '0', ecoute.dureeUnit)}</p>
               )}
             </div>
             {prolongLimitAtteinte && (
@@ -592,9 +592,9 @@ export const EcouteSection = React.memo(({ enquete, onUpdate, isEditing }: Ecout
                           <span className="font-medium">Prolongation {index + 1}: </span>
                           <span>{DateUtils.formatDate(entry.date)}</span>
                           <span className="mx-1">•</span> 
-                          <span>{entry.dureeAjoutee} {entry.dureeUnit === 'mois' ? 'mois' : 'jours'}</span>
+                          <span>{formatDuree(entry.dureeAjoutee, entry.dureeUnit)}</span>
                           <span className="mx-1">•</span>
-                          <span>Durée précédente: {entry.dureeInitiale} {entry.dureeInitialeUnit === 'mois' ? 'mois' : 'jours'}</span>
+                          <span>Durée précédente: {formatDuree(entry.dureeInitiale, entry.dureeInitialeUnit)}</span>
                         </div>
                         {isEditing && (
                           <Button
@@ -736,7 +736,7 @@ export const EcouteSection = React.memo(({ enquete, onUpdate, isEditing }: Ecout
                               <span className="font-medium">Prolongation {index + 1}: </span>
                               <span>{DateUtils.formatDate(entry.date)}</span>
                               <span className="mx-1">•</span> 
-                              <span>{entry.dureeAjoutee} {entry.dureeUnit === 'mois' ? 'mois' : 'jours'}</span>
+                              <span>{formatDuree(entry.dureeAjoutee, entry.dureeUnit)}</span>
                             </div>
                           ))}
                         </div>

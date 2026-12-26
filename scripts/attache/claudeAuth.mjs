@@ -116,6 +116,8 @@ function hasApiKeyHelper(env = process.env) {
 
 // ── Refus constaté à l'exécution (la preuve la plus sûre) ──
 
+// « credit balance is too low » n'y figure pas : c'est un problème de crédit,
+// recoller un jeton n'y changerait rien.
 const AUTH_PATTERNS = [
   /not logged in/i,
   /please run \/login/i,
@@ -123,7 +125,6 @@ const AUTH_PATTERNS = [
   /invalid api key/i,
   /authentication[_ ]error/i,
   /oauth token (has )?(expired|been revoked)/i,
-  /credit balance is too low/i,
   /unauthorized/i,
 ]
 

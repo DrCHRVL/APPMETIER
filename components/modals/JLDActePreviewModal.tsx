@@ -16,7 +16,7 @@ import { Enquete } from '@/types/interfaces';
 import ProgressBar from '../ProgressBar';
 import { CollapsibleDescription } from '../ui/CollapsibleDescription';
 import { Badge } from '@/components/ui/badge';
-import { getStatutBadgeProps } from '@/utils/acteUtils';
+import { formatDuree, getStatutBadgeProps } from '@/utils/acteUtils';
 import { DateUtils } from '@/utils/dateUtils';
 import { AUTRE_ACTE_TYPES, AutreActeTypeKey } from '@/config/acteTypes';
 
@@ -164,9 +164,9 @@ export const JLDActePreviewModal = ({ acteRef, onClose }: JLDActePreviewModalPro
                           <span className="font-medium">Prolongation {index + 1}: </span>
                           <span>{DateUtils.formatDate(entry.date)}</span>
                           <span className="mx-1">•</span>
-                          <span>{entry.dureeAjoutee} {entry.dureeUnit === 'mois' ? 'mois' : 'jours'}</span>
+                          <span>{formatDuree(entry.dureeAjoutee, entry.dureeUnit)}</span>
                           <span className="mx-1">•</span>
-                          <span>Durée précédente: {entry.dureeInitiale} {(entry.dureeInitialeUnit || 'jours') === 'mois' ? 'mois' : 'jours'}</span>
+                          <span>Durée précédente: {formatDuree(entry.dureeInitiale, entry.dureeInitialeUnit)}</span>
                         </div>
                       ))}
                     </div>

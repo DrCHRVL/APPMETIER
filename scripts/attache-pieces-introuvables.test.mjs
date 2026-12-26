@@ -92,6 +92,9 @@ assert.equal(lu.ok, false)
 
 // rattacher : refuse un rangement de dossier existant, puis récupère l'orphelin
 assert.ok(rattacherPieces(keys, { cle: docServerKey(AUTRE), numero: RENOMME }).erreur)
+// un rangement sans lien avec le dossier (autre contentieux, autre cabinet) n'est pas aspiré
+verse(docServerKey('ECOFI-2024/99999'), 'PV/Autre.txt', 'Dossier d\'un collègue.')
+assert.match(rattacherPieces(keys, { cle: docServerKey('ECOFI-2024/99999'), numero: RENOMME }).erreur, /Rien ne relie/)
 const rat = rattacherPieces(keys, { cle: docServerKey('2025/14076'), numero: '2025/14076 GUYNEMER point de deal' })
 assert.equal(rat.deplacees, 1)
 assert.deepEqual(rat.conflits, ['Actes/requete__20_.txt'], 'homonyme jamais écrasé')

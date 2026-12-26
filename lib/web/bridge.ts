@@ -533,7 +533,10 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
       const enq = String(enqueteNumero)
       const cat = String(category || 'Actes')
       const list = files as Array<{ name: string, arrayBuffer: ArrayBuffer }>
-      const existing = await docList(enq)
+      // Liste illisible ≠ dossier vide : sans elle, un homonyme serait écrasé.
+      const resListe = await api(`/api/docs/${encodeURIComponent(serverKey(enq))}`)
+      if (!resListe.ok) throw new Error('Liste des pièces inaccessible — document non enregistré, réessayez')
+      const existing = (await resListe.json()).documents as Array<{ rel: string }>
       const results: Array<Record<string, unknown>> = []
       for (let i = 0; i < list.length; i++) {
         const f = list[i]

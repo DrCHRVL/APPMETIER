@@ -111,7 +111,7 @@ export const getJoursRestantsAvantFinDP = (mex: MisEnExamen): number | null => {
   fin.setHours(0, 0, 0, 0);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  return Math.ceil((fin.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  return Math.round((fin.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 };
 
 // ──────────────────────────────────────────────
@@ -187,7 +187,7 @@ export const getDMLsEnRetard = (
       const echeance = new Date(dml.dateEcheance);
       echeance.setHours(0, 0, 0, 0);
       if (echeance < today) {
-        const joursRetard = Math.ceil(
+        const joursRetard = Math.round(
           (today.getTime() - echeance.getTime()) / (1000 * 60 * 60 * 24),
         );
         result.push({ mex, dml, joursRetard });
@@ -261,7 +261,7 @@ export const getJoursRestantsAvantMaxLegal = (mex: MisEnExamen): number | null =
   fin.setHours(0, 0, 0, 0);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  return Math.ceil((fin.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+  return Math.round((fin.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
 };
 
 /**

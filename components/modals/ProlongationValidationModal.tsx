@@ -4,21 +4,23 @@ import { Input } from '../ui/input';
 import { useState, useEffect, FormEvent } from 'react';
 import { Label } from '../ui/label';
 import { DateUtils } from '@/utils/dateUtils';
+import { formatDuree } from '@/utils/acteUtils';
+import { DureeActeUnit } from '@/types/interfaces';
 import { useToast } from '@/contexts/ToastContext';
 import { AlertCircle } from 'lucide-react';
 
 interface ProlongationValidationModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onValidate: (date: string, duration: string, dureeUnit?: 'jours' | 'mois') => void;
+  onValidate: (date: string, duration: string, dureeUnit?: DureeActeUnit) => void;
   originalStartDate?: string;
   originalDuration?: string;
-  originalDureeUnit?: 'jours' | 'mois';
+  originalDureeUnit?: DureeActeUnit;
   poseDate?: string;
   // Date de fin actuelle de l'acte (inclut les prolongations déjà validées)
   currentDateFin?: string;
   // Unité de la prolongation (peut différer de l'acte initial — ex: géoloc 15j puis prolongations 1 mois)
-  prolongationDureeUnit?: 'jours' | 'mois';
+  prolongationDureeUnit?: DureeActeUnit;
   defaultProlongationDuree?: string;
   /** Retire la demande en attente (refus / non-lieu à prolongation du JLD). */
   onRetirer?: () => void;
@@ -37,7 +39,7 @@ export const ProlongationValidationModal = ({
   defaultProlongationDuree,
   onRetirer,
 }: ProlongationValidationModalProps) => {
-  const defaultDuration = defaultProlongationDuree ?? (prolongationDureeUnit === 'mois' ? '1' : '30');
+  const defaultDuration = defaultProlongationDuree ?? ({ mois: '1', heures: '48', jours: '30' }[prolongationDureeUnit]);
   const [date, setDate] = useState('');
   const [duration, setDuration] = useState(defaultDuration);
   const [calculatedEndDate, setCalculatedEndDate] = useState<string | null>(null);
@@ -131,9 +133,7 @@ export const ProlongationValidationModal = ({
             <p>Date de pose : {DateUtils.formatDate(poseDate || '')}</p>
             <p>
               Durée initiale :{' '}
-              {originalDureeUnit === 'mois'
-                ? `${originalDuration} mois`
-                : `${originalDuration} jours`}
+              {formatDuree(originalDuration || '0', originalDureeUnit)}
             </p>
             <p>Date de fin initiale : <span className="font-medium">{DateUtils.formatDate(initialEndDate || '')}</span></p>
           </div>
@@ -159,10 +159,10 @@ export const ProlongationValidationModal = ({
           </div>
 
           <div className="space-y-2">
-            <Label>Durée autorisée ({isMois ? 'mois' : 'jours'})</Label>
+            <Label>Durée autorisée ({prolongationDureeUnit})</Label>
             {isMois ? (
               <div className="flex items-center gap-2 p-2 bg-blue-50 rounded border border-blue-200 text-sm text-blue-900">
-                <span className="font-semibold">1 mois calendaire</span>
+                <span className="font-semibold">{formatDuree(duration, 'mois')} calendaire{duration === '1' ? '' : 's'}</span>
                 <span className="text-blue-600">(fixé par la loi)</span>
               </div>
             ) : (
@@ -180,7 +180,7 @@ export const ProlongationValidationModal = ({
             <div className="text-sm text-gray-600 space-y-1">
               <p>Nouvelle date de fin : <span className="font-medium">{DateUtils.formatDate(calculatedEndDate)}</span></p>
               {!isMois && (
-                <p>Durée totale : {parseInt(originalDuration || '0') + parseInt(duration)} jours</p>
+                <p>Durée totale : {parseInt(originalDuration || '0') + parseInt(duration)} {prolongationDureeUnit}</p>
               )}
             </div>
           )}

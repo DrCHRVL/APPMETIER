@@ -4,7 +4,8 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { DateUtils } from '@/utils/dateUtils';
-import { ActeUtils } from '@/utils/acteUtils';
+import { ActeUtils, formatDuree } from '@/utils/acteUtils';
+import { DureeActeUnit } from '@/types/interfaces';
 import { useToast } from '@/contexts/ToastContext';
 
 interface PoseActeModalProps {
@@ -13,7 +14,7 @@ interface PoseActeModalProps {
   onConfirm: (date: string) => void;
   dateDebut: string;
   duree: string;
-  dureeUnit?: 'jours' | 'mois';
+  dureeUnit?: DureeActeUnit;
 }
 
 export const PoseActeModal = ({
@@ -139,7 +140,7 @@ export const PoseActeModal = ({
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="text-sm text-gray-600">
             <p>Date d'autorisation: {DateUtils.formatDate(dateDebut)}</p>
-            <p>Durée: {duree} {dureeUnit === 'mois' ? 'mois' : 'jours'}</p>
+            <p>Durée: {formatDuree(duree, dureeUnit)}</p>
           </div>
 
           <div className="space-y-2">

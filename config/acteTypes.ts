@@ -1,3 +1,5 @@
+import type { DureeActeUnit } from '@/types/interfaces';
+
 /**
  * Configuration des types d'actes pour les Techniques Spéciales d'Enquête (TSE)
  * Chaque type définit les délais légaux, l'autorisation requise et les avertissements.
@@ -23,7 +25,7 @@ export type AutreActeTypeKey =
   | 'activation_mobile'
   | 'infiltration';
 
-export type DureeUnit = 'jours' | 'mois' | 'heures';
+export type DureeUnit = DureeActeUnit;
 
 export interface AutreActeTypeConfig {
   key: AutreActeTypeKey;
