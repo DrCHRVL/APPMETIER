@@ -19,7 +19,7 @@ import {
 import { encryptJson, decryptJson, decryptDocBlob } from './crypto.mjs'
 import { coffreTags } from './coffresGlobaux.mjs'
 import { normNumero, numerosProches } from './numero.mjs'
-import { AUTRE_ACTE_TYPES, resolveAutreActeTypeKey, deriveAutreActeFields } from './acteTypes.mjs'
+import { AUTRE_ACTE_TYPES, ajouterDuree, uniteDuree, resolveAutreActeTypeKey, deriveAutreActeFields } from './acteTypes.mjs'
 import { natinfEntry, natinfLabel } from './natinf.mjs'
 import { docCacheBasename } from '../../lib/documents/docCacheCore.mjs'
 import { extractPdfText } from './ocr.mjs'
@@ -948,11 +948,11 @@ export function diagnostiquerDossier(keys, numero) {
   const now = Date.now()
   const jours = (ms) => Math.floor((now - ms) / 86_400_000)
 
-  const debut = Date.parse(e.dateOP || e.dateCreation || '') || null
+  const debut = Date.parse(e.dateDebut || e.dateCreation || '') || null
   const ageJours = debut ? jours(debut) : null
 
   const dureeCumuleeJours = (a) => {
-    const unitJ = (v, u) => (u === 'mois' ? Number(v) * 30 : Number(v)) || 0
+    const unitJ = (v, u) => (u === 'mois' ? Number(v) * 30 : u === 'heures' ? Math.ceil(Number(v) / 24) : Number(v)) || 0
     let total = unitJ(a.duree, a.dureeUnit)
     for (const p of a.prolongationsHistory || []) total += unitJ(p.dureeAjoutee, p.dureeUnit)
     return total
@@ -1073,17 +1073,14 @@ export async function ajouterDocumentEnquete(keys, numero, doc) {
 /** Enregistre un nouvel acte. kind : ecoute | geolocalisation | autre. */
 export async function enregistrerActe(keys, { numero, kind, dateDebut, duree, dureeUnit, cible, objet, type, description, statut, datePose }) {
   return mutate(keys, numero, (e) => {
-    const id = Date.now()
-    const unit = dureeUnit === 'mois' ? 'mois' : 'jours'
+    // Un acte est retrouvé PAR SON ID (modifierActe, acterProlongation) : deux
+    // créations dans la même milliseconde ne doivent pas partager le leur.
+    const ids = [...(e.ecoutes || []), ...(e.geolocalisations || []), ...(e.actes || [])].map((a) => Number(a.id))
+    let id = Date.now()
+    while (ids.includes(id)) id++
+    const unit = uniteDuree(dureeUnit)
     const debut = dateDebut || new Date().toISOString().slice(0, 10)
-    const finDepuis = (depart) => {
-      const d = Number(duree)
-      if (!Number.isFinite(d) || d <= 0 || !depart) return ''
-      const end = new Date(depart + 'T00:00:00')
-      if (unit === 'mois') end.setMonth(end.getMonth() + d)
-      else end.setDate(end.getDate() + d)
-      return end.toISOString().slice(0, 10)
-    }
+    const finDepuis = (depart) => ajouterDuree(depart, duree, unit)
     let dateFin = finDepuis(debut)
     const base = {
       id, dateDebut: statut === 'autorisation_pending' ? '' : debut, dateFin,
@@ -1161,7 +1158,8 @@ export async function acterProlongation(keys, { numero, acteId, mode, duree, dur
     const found = collectionOf(e, acteId)
     if (!found) throw new Error(`Acte ${acteId} introuvable dans ${numero}`)
     const a = found.acte
-    const unit = dureeUnit === 'mois' ? 'mois' : 'jours'
+    // Sans unité précisée : celle de l'acte, comme l'app.
+    const unit = uniteDuree(dureeUnit, uniteDuree(a.dureeUnit))
     if (mode === 'demande') {
       a.statut = 'prolongation_pending'
       a.prolongationRequestedAt = new Date().toISOString()
@@ -1171,11 +1169,8 @@ export async function acterProlongation(keys, { numero, acteId, mode, duree, dur
     // validée : étendre la date de fin et historiser
     const d = Number(duree)
     if (!Number.isFinite(d) || d <= 0) throw new Error('Durée de prolongation invalide')
-    // Calcul en UTC de bout en bout : lu en heure locale puis réécrit par
-    // toISOString(), un fuseau à l'est d'UTC (Europe/Paris) perdait un jour.
-    const from = a.dateFin ? new Date(a.dateFin.slice(0, 10) + 'T00:00:00Z') : new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z')
-    if (unit === 'mois') from.setUTCMonth(from.getUTCMonth() + d)
-    else from.setUTCDate(from.getUTCDate() + d)
+    const nouvelleFin = ajouterDuree(a.dateFin || new Date().toISOString(), d, unit)
+    if (!nouvelleFin) throw new Error(`Date de fin illisible sur l'acte ${acteId} : ${a.dateFin}`)
     a.prolongationsHistory = a.prolongationsHistory || []
     a.prolongationsHistory.push({
       date: new Date().toISOString().slice(0, 10),
@@ -1185,9 +1180,10 @@ export async function acterProlongation(keys, { numero, acteId, mode, duree, dur
       dureeInitialeUnit: a.dureeUnit || 'jours',
     })
     a.prolongationDate = new Date().toISOString().slice(0, 10)
-    a.dateFin = from.toISOString().slice(0, 10)
+    a.dateFin = nouvelleFin
     a.statut = 'en_cours'
     delete a.prolongationData
+    delete a.prolongationRequest
     return { statut: a.statut, nouvelleDateFin: a.dateFin }
   })
 }
@@ -1904,14 +1900,6 @@ export async function modifierActe(keys, { numero, acteId, operation, date, cibl
   const ops = ['autorisation_accordee', 'refus_jld', 'pose', 'pose_avortee', 'terminer', 'champs']
   if (!ops.includes(operation)) throw new Error(`operation attendue : ${ops.join(' | ')}`)
   const jour = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : new Date().toISOString().slice(0, 10))
-  const addDuree = (debut, n, unit) => {
-    const d = Number(n)
-    if (!Number.isFinite(d) || d <= 0 || !debut) return ''
-    const end = new Date(debut + 'T00:00:00')
-    if (unit === 'mois') end.setMonth(end.getMonth() + d)
-    else end.setDate(end.getDate() + d)
-    return end.toISOString().slice(0, 10)
-  }
   return mutate(keys, numero, (e) => {
     const found = collectionOf(e, acteId)
     if (!found) throw new Error(`Acte ${acteId} introuvable dans ${numero}`)
@@ -1928,7 +1916,7 @@ export async function modifierActe(keys, { numero, acteId, operation, date, cibl
     } else if (operation === 'pose') {
       const pose = jour(date)
       if (a.dateDebut && pose < a.dateDebut) throw new Error(`Date de pose (${pose}) antérieure à la date de début (${a.dateDebut})`)
-      const fin = addDuree(pose, a.duree, a.dureeUnit || 'jours')
+      const fin = ajouterDuree(pose, a.duree, a.dureeUnit || 'jours')
       if (!fin) throw new Error('Durée de l\'acte absente ou invalide : impossible de calculer la date de fin depuis la pose')
       a.datePose = pose
       a.dateFin = fin
@@ -1952,13 +1940,13 @@ export async function modifierActe(keys, { numero, acteId, operation, date, cibl
       if (dateDebut !== undefined) a.dateDebut = jour(dateDebut)
       if (duree !== undefined) {
         a.duree = String(duree)
-        if (dureeUnit) a.dureeUnit = dureeUnit === 'mois' ? 'mois' : 'jours'
+        if (dureeUnit) a.dureeUnit = uniteDuree(dureeUnit)
       }
       // dateFin recalculée depuis la pose uniquement, comme l'app : le délai ne
       // court qu'à compter de la pose, un acte non posé n'a pas d'échéance —
       // seulement hors prolongations (leur chaîne se rejoue côté app).
       if ((duree !== undefined || dateDebut !== undefined) && a.datePose && !(a.prolongationsHistory?.length)) {
-        const fin = addDuree(a.datePose, a.duree, a.dureeUnit || 'jours')
+        const fin = ajouterDuree(a.datePose, a.duree, a.dureeUnit || 'jours')
         if (fin) a.dateFin = fin
       }
       if (a.statut === 'pose_pending' || a.statut === 'autorisation_pending') a.dateFin = ''

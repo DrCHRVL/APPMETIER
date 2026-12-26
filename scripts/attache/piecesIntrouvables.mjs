@@ -134,6 +134,13 @@ export function rattacherPieces(keys, { cle, numero }) {
   if (!enquetes.some((e) => String(e.numero) === canon)) return { erreur: `Dossier ${numero} introuvable` }
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._@-]{0,120}$/.test(String(cle || '')) || String(cle).includes('..')) return { erreur: 'Clé invalide' }
   if (clesConnues(keys, enquetes).has(cle)) return { erreur: `La clé ${cle} est le rangement d'un dossier existant — elle n'est pas orpheline` }
+  // Le magasin de pièces est commun à tous les contentieux et cabinets : une clé
+  // inconnue d'ICI peut être le dossier d'un collègue. On exige une preuve — un
+  // numéro proche, ou une pièce que la fiche liste et que ce rangement contient.
+  const fiche = new Set((enquetes.find((e) => String(e.numero) === canon).documents || []).map((d) => canonRel(d?.cheminRelatif || '')))
+  if (!numerosProches(canon, cle) && !piecesServeur(tj, cle).some((p) => fiche.has(canonRel(p.rel)))) {
+    return { erreur: `Rien ne relie le rangement ${cle} au dossier ${canon} (ni numéro proche, ni pièce commune) — il appartient peut-être à un autre contentieux` }
+  }
   const vers = docServerKey(canon)
   const srcDir = tjDataDir(tj, 'docs', cle)
   const dstDir = tjDataDir(tj, 'docs', vers)

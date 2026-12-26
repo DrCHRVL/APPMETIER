@@ -339,6 +339,12 @@ export const useAIR = () => {
           dateMiseAJour: importedAt
         }));
         
+        // Sans tombstone, la synchro ramenait aussitôt les mesures remplacées.
+        const refsImportees = new Set(updatedMesures.map(m => m.refAEM));
+        for (const { refAEM } of mesures) {
+          if (!refsImportees.has(refAEM)) await airSyncService.recordDeletion(refAEM);
+        }
+
         nouveaux = updatedMesures.length;
         console.log(`Mode REMPLACER: ${nouveaux} mesures importées`);
         

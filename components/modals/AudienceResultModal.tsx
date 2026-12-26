@@ -1,6 +1,6 @@
 import { estTjOrigine } from '@/lib/web/identite';
 import { PAPETERIE } from '@/lib/web/papeterie';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -141,6 +141,7 @@ export const AudienceResultModal = ({
   const initialCondamnations = buildInitialCondamnations();
   const [nbCondamnes, setNbCondamnes] = useState(initialCondamnations.length || 0);
   const [condamnations, setCondamnations] = useState<ExtendedCondamnationData[]>(initialCondamnations);
+  const lignesMasquees = useRef<ExtendedCondamnationData[]>([]);
   // Si des saisies existent et que les confiscations sont vides, pré-remplir les confiscations depuis les saisies
   const getInitialConfiscations = (): Confiscations => {
     if (initialData?.confiscations) {
@@ -227,10 +228,14 @@ export const AudienceResultModal = ({
   // Handlers
   const handleNbCondamnesChange = (nb: number) => {
     setNbCondamnes(nb);
+    // Remplacer « 5 » par « 6 » passe par un champ vide (0) : les lignes masquées
+    // sont gardées de côté et reviennent si le nombre remonte.
+    const connues = [...condamnations, ...lignesMasquees.current.slice(condamnations.length)];
+    lignesMasquees.current = connues;
     const newCondamnations = Array(nb).fill(null).map((_, index) => {
       // Conserver les données existantes si elles existent
-      if (condamnations[index]) {
-        return condamnations[index];
+      if (connues[index]) {
+        return connues[index];
       }
       return {
         nom: '',
@@ -344,7 +349,8 @@ export const AudienceResultModal = ({
         .filter(c =>
           c.isRelaxe ||
           c.peinePrison > 0 || c.sursisProbatoire > 0 ||
-          c.sursisSimple > 0 || c.peineAmende > 0
+          c.sursisSimple > 0 || c.peineAmende > 0 ||
+          c.interdictionParaitre || c.interdictionGerer
         )
         .map(c => ({
           ...c,

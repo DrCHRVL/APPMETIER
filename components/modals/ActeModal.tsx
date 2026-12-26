@@ -137,13 +137,13 @@ export const ActeModal = ({
     // une dateFin basée sur la date d'autorisation déclencherait à tort les
     // alertes d'expiration.
     const dateFin = (typeConfig.hasDuree && dureeVal && datePose)
-      ? DateUtils.calculateEndDateWithUnit(datePose, dureeVal, effectiveDureeUnit as 'jours' | 'mois')
+      ? DateUtils.calculateEndDateWithUnit(datePose, dureeVal, effectiveDureeUnit)
       : undefined;
 
     const dates: DateManagerData = {
       dateDebut: needsJLDAuth ? '' : dateDebut,
       duree: dureeVal,
-      dureeUnit: effectiveDureeUnit as 'jours' | 'mois',
+      dureeUnit: effectiveDureeUnit,
       maxProlongations: typeConfig.maxProlongations,
       datePose: needsPose ? datePose : undefined,
       updatedStatut,
@@ -166,7 +166,7 @@ export const ActeModal = ({
   const previewDateFin = (() => {
     if (!typeConfig?.hasDuree || !effectiveDuree || !dateDebut) return null;
     const ref = datePose || dateDebut;
-    return DateUtils.calculateEndDateWithUnit(ref, effectiveDuree, effectiveDureeUnit as 'jours' | 'mois');
+    return DateUtils.calculateEndDateWithUnit(ref, effectiveDuree, effectiveDureeUnit);
   })();
 
   return (

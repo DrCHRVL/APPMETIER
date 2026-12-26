@@ -23,6 +23,7 @@ import { useFilterSort } from '@/hooks/useFilterSort';
 import { useInfractionFilter } from '@/hooks/useInfractionFilter';
 import { useDocumentSearch } from '@/hooks/useDocumentSearch';
 import { CompteRendu, Enquete, NewEnqueteData, ProlongationHistoryEntry, Tag, ToDoItem } from '@/types/interfaces';
+import { AUTRE_ACTE_TYPES, AutreActeTypeKey } from '@/config/acteTypes';
 import { StorageManager } from '@/utils/storage';
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog';
 import { ToastProvider, useToast } from '@/contexts/ToastContext';
@@ -2365,6 +2366,13 @@ return (
                 'geolocalisations'
               ]?.find(a => a.id === selectedActe.id)?.duree || ''
             }
+            dureeUnit={
+              enquetes.find(e => e.id === selectedActe.enqueteId)?.[
+                selectedActe.type === 'acte' ? 'actes' :
+                selectedActe.type === 'ecoute' ? 'ecoutes' :
+                'geolocalisations'
+              ]?.find(a => a.id === selectedActe.id)?.dureeUnit
+            }
           />
 
           <ProlongationValidationModal
@@ -2473,13 +2481,17 @@ return (
                 'geolocalisations'
               ]?.find(a => a.id === selectedActe.id)?.dureeUnit) || 'jours'
             }
-            prolongationDureeUnit={
-              (selectedActe && selectedActe.enqueteId && enquetes.find(e => e.id === selectedActe.enqueteId)?.[
-                selectedActe.type === 'acte' ? 'actes' :
-                selectedActe.type === 'ecoute' ? 'ecoutes' :
-                'geolocalisations'
-              ]?.find(a => a.id === selectedActe.id)?.dureeUnit) || 'jours'
-            }
+            {...(() => {
+              // Mêmes règles que les fiches (Ecoute/Geoloc/ActeSection) : écoutes et
+              // géolocs se prolongent d'un mois, les autres actes selon leur régime.
+              if (selectedActe?.type !== 'acte') return { prolongationDureeUnit: 'mois' as const };
+              const acte = enquetes.find(e => e.id === selectedActe.enqueteId)?.actes?.find(a => a.id === selectedActe.id);
+              const cfg = acte ? AUTRE_ACTE_TYPES[acte.type as AutreActeTypeKey] : undefined;
+              return {
+                prolongationDureeUnit: cfg?.prolongationDureeUnit ?? acte?.dureeUnit ?? 'jours',
+                defaultProlongationDuree: cfg?.prolongationDuree !== undefined ? String(cfg.prolongationDuree) : undefined,
+              };
+            })()}
           />
         </>
       )}

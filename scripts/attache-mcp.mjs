@@ -85,7 +85,7 @@ const OUTILS_DOSSIER_INTERDITS_RUN_AUTONOME = new Set([
   'enregistrer_acte', 'acter_prolongation', 'modifier_acte', 'classer_note', 'modifier_cr',
   'ajouter_todo', 'terminer_todo', 'ajouter_natinfs', 'creer_dossier',
   'modifier_dossier', 'archiver_dossier', 'ajouter_mec', 'modifier_mec',
-  'enregistrer_audience', 'joindre_document',
+  'enregistrer_audience', 'joindre_document', 'pieces_rattacher',
   'instru_modifier_dossier', 'instru_element', 'instru_mis_en_examen', 'instru_enregistrer_audience', 'instru_joindre_document',
   'entraide_creer', 'entraide_modifier', 'entraide_completer', 'entraide_evenement', 'entraide_autorite', 'entraide_importer',
   'actualiser_description',
@@ -359,14 +359,14 @@ const TOOLS = [
   },
   {
     name: 'enregistrer_acte',
-    description: 'Enregistre un nouvel acte au dossier (écriture réversible et versionnée). kind: ecoute | geolocalisation | autre. statut: en_cours | autorisation_pending (demande JLD en attente). Écoute / géolocalisation autorisée : « en cours » seulement si datePose est connue (date de fin calculée depuis la pose) ; sinon elle naît « pose en attente » et la date de fin sera calculée à la pose (modifier_acte operation:pose). duree + dureeUnit (jours|mois) calculent la date de fin.',
+    description: 'Enregistre un nouvel acte au dossier (écriture réversible et versionnée). kind: ecoute | geolocalisation | autre. statut: en_cours | autorisation_pending (demande JLD en attente). Écoute / géolocalisation autorisée : « en cours » seulement si datePose est connue (date de fin calculée depuis la pose) ; sinon elle naît « pose en attente » et la date de fin sera calculée à la pose (modifier_acte operation:pose). duree + dureeUnit (jours|mois|heures) calculent la date de fin.',
     inputSchema: {
       type: 'object',
       properties: {
         numero: { type: 'string' }, kind: { type: 'string', enum: ['ecoute', 'geolocalisation', 'autre'] },
         dateDebut: { type: 'string', description: 'AAAA-MM-JJ (défaut : aujourd\'hui)' },
         datePose: { type: 'string', description: 'AAAA-MM-JJ — date de pose effective (écoute/géolocalisation) ; à omettre si la pose n\'a pas eu lieu ou n\'est pas connue' },
-        duree: { type: 'number' }, dureeUnit: { type: 'string', enum: ['jours', 'mois'] },
+        duree: { type: 'number' }, dureeUnit: { type: 'string', enum: ['jours', 'mois', 'heures'] },
         cible: { type: 'string', description: 'Ligne/personne visée (écoute)' },
         objet: { type: 'string', description: 'Objet suivi (géolocalisation)' },
         type: { type: 'string', description: 'Catégorie de l\'AUTRE acte. Utilise EXACTEMENT l\'une de ces CLÉS quand elle s\'applique — la fiche légale (durée, autorisation JLD/procureur, date de fin, plafond de prolongations) est alors pré-remplie automatiquement, comme dans la fenêtre « Ajouter un acte » : art76 · imsi_donnees · imsi_interceptions · captation_images_public · captation_images_prive · sonorisation_prive · drone_public · drone_prive · captation_donnees_informatiques · activation_fixe · activation_mobile · infiltration. Une perquisition/ordonnance JLD sur enquête préliminaire relève d\'art76. N\'utilise un libellé libre (ex. « comparution art. 78 ») QUE si aucune catégorie ne convient — durée et date de fin ne seront alors pas pré-remplies.' },
@@ -394,7 +394,7 @@ const TOOLS = [
         type: { type: 'string', description: 'champs : nouvelle catégorie (autres actes)' },
         dateDebut: { type: 'string', description: 'champs : nouvelle date de début (AAAA-MM-JJ)' },
         duree: { type: 'number', description: 'champs : nouvelle durée' },
-        dureeUnit: { type: 'string', enum: ['jours', 'mois'] },
+        dureeUnit: { type: 'string', enum: ['jours', 'mois', 'heures'] },
       },
       required: ['numero', 'acteId', 'operation'],
     },
@@ -409,7 +409,7 @@ const TOOLS = [
       properties: {
         numero: { type: 'string' }, acteId: { type: 'number' },
         mode: { type: 'string', enum: ['demande', 'validee'] },
-        duree: { type: 'number' }, dureeUnit: { type: 'string', enum: ['jours', 'mois'] },
+        duree: { type: 'number' }, dureeUnit: { type: 'string', enum: ['jours', 'mois', 'heures'] },
       },
       required: ['numero', 'acteId', 'mode'],
     },
@@ -1465,7 +1465,7 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
       type: 'object',
       properties: {
         numero: { type: 'string' }, kind: { type: 'string', enum: ['ecoute', 'geolocalisation', 'autre'] },
-        dateDebut: { type: 'string' }, duree: { type: 'number' }, dureeUnit: { type: 'string', enum: ['jours', 'mois'] },
+        dateDebut: { type: 'string' }, duree: { type: 'number' }, dureeUnit: { type: 'string', enum: ['jours', 'mois', 'heures'] },
         datePose: { type: 'string', description: 'AAAA-MM-JJ — date de pose effective, seulement si elle est connue' },
         cible: { type: 'string' }, objet: { type: 'string' },
         type: { type: 'string', description: 'Catégorie de l\'AUTRE acte — mêmes CLÉS qu\'enregistrer_acte (art76, imsi_donnees, imsi_interceptions, captation_images_public, captation_images_prive, sonorisation_prive, drone_public, drone_prive, captation_donnees_informatiques, activation_fixe, activation_mobile, infiltration) pour pré-remplir la fiche légale ; libellé libre seulement si aucune catégorie ne convient.' },

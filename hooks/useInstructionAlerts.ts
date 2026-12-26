@@ -45,7 +45,7 @@ const getValidationPeriod = (type?: string): number =>
   (type && VALIDATION_PERIODS[type]) || DEFAULT_VALIDATION_PERIOD;
 
 const dayDiff = (target: Date, today: Date) =>
-  Math.ceil((target.getTime() - today.getTime()) / 86400000);
+  Math.round((target.getTime() - today.getTime()) / 86400000);
 
 /**
  * Génère la liste des alertes "actives" pour le set de dossiers donné, en

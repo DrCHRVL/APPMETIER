@@ -77,7 +77,7 @@ export const DMLsManager = ({ value, onChange, readOnly }: Props) => {
       {sorted.map(dml => {
         const echeance = new Date(dml.dateEcheance);
         echeance.setHours(0, 0, 0, 0);
-        const joursRestants = Math.ceil((echeance.getTime() - today.getTime()) / 86400000);
+        const joursRestants = Math.round((echeance.getTime() - today.getTime()) / 86400000);
         const enRetard = dml.statut === 'en_attente' && joursRestants < 0;
         const proche = dml.statut === 'en_attente' && joursRestants >= 0 && joursRestants <= 3;
         const statutMeta = STATUT_LABELS[dml.statut];

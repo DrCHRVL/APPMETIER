@@ -155,16 +155,31 @@ export function resolveAutreActeTypeKey(input) {
   return null
 }
 
-/** Ajoute `n` unités (jours|mois) à une date AAAA-MM-JJ — même calcul que le
- *  reste du service (cf. enregistrerActe). Renvoie '' si entrée invalide. */
-function addDuree(debut, n, unit) {
+/** Unité de durée valide ('jours' par défaut, comme l'app). */
+export const uniteDuree = (u, defaut = 'jours') => (['jours', 'mois', 'heures'].includes(u) ? u : defaut)
+
+/**
+ * Ajoute une durée à une date AAAA-MM-JJ — mêmes règles que l'app
+ * (DateUtils.calculateEndDateWithUnit) :
+ *  - mois : de quantième à quantième, ramené au dernier jour du mois s'il
+ *    n'existe pas (31 janvier + 1 mois = 28/29 février, jamais le 3 mars) ;
+ *  - heures : ÷ 24, arrondi au jour supérieur (48 h = 2 jours).
+ * Calcul en UTC de bout en bout : indépendant du fuseau du serveur.
+ * Renvoie '' si l'entrée est invalide.
+ */
+export function ajouterDuree(debut, n, unit) {
   const d = Number(n)
   if (!Number.isFinite(d) || d <= 0 || !debut) return ''
-  const end = new Date(debut + 'T00:00:00')
-  if (Number.isNaN(end.getTime())) return ''
-  if (unit === 'mois') end.setMonth(end.getMonth() + d)
-  else end.setDate(end.getDate() + d)
-  return end.toISOString().slice(0, 10)
+  const fin = new Date(String(debut).slice(0, 10) + 'T00:00:00Z')
+  if (Number.isNaN(fin.getTime())) return ''
+  if (unit === 'mois') {
+    const quantieme = fin.getUTCDate()
+    fin.setUTCMonth(fin.getUTCMonth() + d)
+    if (fin.getUTCDate() !== quantieme) fin.setUTCDate(0)
+  } else {
+    fin.setUTCDate(fin.getUTCDate() + (unit === 'heures' ? Math.ceil(d / 24) : d))
+  }
+  return fin.toISOString().slice(0, 10)
 }
 
 /**
@@ -178,14 +193,14 @@ function addDuree(debut, n, unit) {
  *  - mesure à durée, autorisée      → statut « pose_pending », date de fin
  *                                     calculée depuis la date de début.
  *
- * L'unité « heures » (IMSI interceptions) est ramenée à « jours » pour le
- * stockage, comme le fait l'app (BaseActe.dureeUnit ∈ {jours, mois}).
+ * L'unité « heures » (IMSI interceptions, 48 h) est stockée telle quelle,
+ * comme dans l'app (DureeActeUnit).
  *
  * @param {AutreActeSkeleton} cfg
  * @param {{ dateDebut?: string, duree?: number|string, pendingJld?: boolean }} [opts]
  */
 export function deriveAutreActeFields(cfg, opts = {}) {
-  const dureeUnit = cfg.dureeUnit === 'mois' ? 'mois' : 'jours'
+  const dureeUnit = uniteDuree(cfg.dureeUnit)
   // Durée effective : la durée légale fixe prime ; sinon la valeur fournie
   // (types à durée libre : captation en lieux publics).
   const effectiveDuree = cfg.duree !== undefined ? String(cfg.duree) : String(opts.duree ?? '')
@@ -203,7 +218,7 @@ export function deriveAutreActeFields(cfg, opts = {}) {
   }
 
   const dateDebut = opts.dateDebut || new Date().toISOString().slice(0, 10)
-  const dateFin = addDuree(dateDebut, effectiveDuree, dureeUnit)
+  const dateFin = ajouterDuree(dateDebut, effectiveDuree, dureeUnit)
   // Mesure autorisée mais pas encore posée : en attente de pose, comme dans l'app.
   return { statut: 'pose_pending', dateDebut, dateFin, duree: effectiveDuree || '0', dureeUnit, maxProlongations, datePose: '' }
 }

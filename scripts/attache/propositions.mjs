@@ -19,7 +19,7 @@
 import crypto from 'node:crypto'
 import { attacheDir, ensureDir, atomicWrite, readJson, withFileLock } from './store.mjs'
 import { encryptJson, decryptJson } from './crypto.mjs'
-import { ajouterMec, enregistrerActe, classerNote, getMecNoms, normalizeNom, proximiteNoms, mecParNom, creerDossier, dossierExiste } from './dossier.mjs'
+import { ajouterMec, enregistrerActe, classerNote, getMecNoms, normalizeNom, numeroCanonique, proximiteNoms, mecParNom, creerDossier, dossierExiste } from './dossier.mjs'
 import { appendLien, appendDossierExNihilo, dossierExNihiloExiste, appendMecExNihilo, mecExNihiloExiste, appendMecNoteEnrichissement, appendCampAssignments } from './carto.mjs'
 import { saveTrame, readTrame, safeTrameName, MODELE_PREFIX } from './trames.mjs'
 import { saveSkill, readSkill, safeSkillName, AUTO_SKILL_PREFIX } from './skills.mjs'
@@ -81,7 +81,11 @@ export async function addProposition(keys, { numero, type, payload, source, titr
   // normalisé une fois : jamais de « undefined » littéral stocké (un lien
   // transversal arrive sans numéro).
   numero = String(numero || '').trim()
-  if (TYPES_DOSSIER.includes(type) && !numero) throw new Error('Numéro de dossier requis')
+  if (TYPES_DOSSIER.includes(type)) {
+    if (!numero) throw new Error('Numéro de dossier requis')
+    // Écriture courte → numéro complet : la fiche filtre sur le numéro exact.
+    numero = numeroCanonique(keys, numero)
+  }
   const propositions = load(keys)
   // Mises en garde portées par la proposition (rapprochements de noms) :
   // renseignées pour un mis en cause, vides ailleurs.

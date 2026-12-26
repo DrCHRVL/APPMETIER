@@ -380,7 +380,10 @@ function appliquerMesure(mex, m) {
   const notes = m.notes !== undefined ? String(m.notes) : undefined
   if (type === 'libre') { mex.mesureSurete = { type, ...(depuis ? { depuis } : {}), ...(notes ? { notes } : {}) }; return }
   if (type === 'cj' || type === 'arse') {
-    mex.mesureSurete = { type, depuis: depuis || mex.dateMiseEnExamen, ...(m.lieu && type === 'arse' ? { lieu: String(m.lieu) } : {}), ...(notes ? { notes } : {}) }
+    // Même mesure : on la complète (date et lieu gardés). Nouvelle mesure sans
+    // date : aujourd'hui, comme l'app.
+    const cur = mex.mesureSurete?.type === type ? mex.mesureSurete : null
+    mex.mesureSurete = { ...cur, type, depuis: depuis || cur?.depuis || new Date().toISOString().slice(0, 10), ...(m.lieu && type === 'arse' ? { lieu: String(m.lieu) } : {}), ...(notes ? { notes } : {}) }
     return
   }
   if (type === 'detenu') {

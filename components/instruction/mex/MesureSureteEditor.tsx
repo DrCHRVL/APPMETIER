@@ -72,6 +72,8 @@ export const MesureSureteEditor = ({ mex, saisine = [], onChange, readOnly }: Pr
   // ──────────────────────────────────────────────
   const handleChangeType = (next: TypeMesure) => {
     if (next === m.type) return;
+    if (m.type === 'detenu' && m.periodes?.length
+      && !window.confirm(`Changer de mesure efface les ${m.periodes.length} période(s) de détention enregistrée(s). Continuer ?`)) return;
     const today = new Date().toISOString().split('T')[0];
     switch (next) {
       case 'libre':
@@ -526,7 +528,7 @@ const PeriodeRow = ({
   today.setHours(0, 0, 0, 0);
   const fin = new Date(periode.dateFin);
   fin.setHours(0, 0, 0, 0);
-  const joursRestants = Math.ceil((fin.getTime() - today.getTime()) / 86400000);
+  const joursRestants = Math.round((fin.getTime() - today.getTime()) / 86400000);
   const dejaPasse = joursRestants < 0;
   const proche = !dejaPasse && joursRestants <= 30;
   const isCHINS = periode.motifProlongation === 'Prolongation exceptionnelle CHINS';
