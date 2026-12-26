@@ -231,6 +231,15 @@ export class DataMergeService {
       const mergedCRCount = mergeResult.merged.comptesRendus?.length ?? 0;
       if (mergedCRCount > localCRCount) stats.newCRsFromServer += mergedCRCount - localCRCount;
 
+      // Symétrique : un sous-élément présent ici et absent du serveur doit être
+      // POUSSÉ même si la copie du serveur est plus récente, sinon il ne
+      // parvenait jamais aux collègues.
+      const manqueAuServeur = (['comptesRendus', 'misEnCause', 'actes', 'ecoutes', 'geolocalisations'] as const).some(k => {
+        const idsServeur = new Set<number>((serverEnquete[k] || []).map(x => x.id));
+        return (mergeResult.merged[k] || []).some(x => !idsServeur.has(x.id));
+      });
+      if (manqueAuServeur) stats.localHasNewer = true;
+
       const localMECCount = localEnquete.misEnCause?.length ?? 0;
       const mergedMECCount = mergeResult.merged.misEnCause?.length ?? 0;
       if (mergedMECCount > localMECCount) stats.newMECsFromServer += mergedMECCount - localMECCount;
