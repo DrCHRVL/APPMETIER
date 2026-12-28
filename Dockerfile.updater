@@ -1,6 +1,7 @@
 # SIRAL — conteneur « updater » : applique les mises à jour depuis l'app
-# (Paramètres → Mise à jour) : git pull + rebuild Docker + redémarrage du
-# service « siral ». Piloté par fichiers d'état — voir scripts/updater.sh.
+# (Paramètres → Mise à jour) : git pull + vérification de la config Caddy +
+# rebuild Docker + redémarrage du service « siral » + rechargement de Caddy.
+# Piloté par fichiers d'état — voir scripts/updater.sh.
 
 FROM alpine:3.20
 # docker-cli-buildx : requis par « docker compose build » (compose v2 délègue à buildx)

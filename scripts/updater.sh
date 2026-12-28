@@ -11,6 +11,7 @@
 #   commits.tsv   → écrit ici        : changelog brut (sha ⇥ auteur ⇥ date ⇥ sujet)
 #   status.json   → écrit ici        : progression d'une mise à jour en cours
 #   update.log    → écrit ici        : journal détaillé (diagnostic)
+#   caddy.out     → écrit ici        : sortie de la dernière commande Caddy
 #
 # Sécurité : rien du contenu de request.json n'est interprété comme commande —
 # seule la valeur exacte de "action" est comparée à deux chaînes fixes.
@@ -47,6 +48,72 @@ free_space() {
   docker image prune -f >> "$STATE/update.log" 2>&1 || true
   docker builder prune -f >> "$STATE/update.log" 2>&1 || true
 }
+
+# ── Caddy (proxy HTTPS) ──
+# Le Caddyfile vit dans le dépôt : une mise à jour peut le modifier. Caddy ne
+# fait pas partie des services reconstruits, il faut donc 1) vérifier la
+# nouvelle configuration AVANT de toucher à quoi que ce soit (une config
+# invalide ferait tomber le site au prochain redémarrage de Caddy), puis
+# 2) la recharger à chaud, sans coupure, une fois l'app redémarrée.
+#
+# Le Caddyfile est monté dans Caddy fichier par fichier : git le remplace par
+# un nouveau fichier, que le conteneur ne voit pas (il garde l'ancien jusqu'à
+# son redémarrage). On lui transmet donc le contenu du dépôt dans un fichier
+# temporaire, et c'est celui-là qu'on valide puis qu'on charge. Au prochain
+# redémarrage, Caddy relit le Caddyfile du dépôt : même contenu.
+# Rechargement sans changement : Caddy ne fait rien. On recharge donc à chaque
+# mise à jour, ce qui rattrape aussi une modification restée non appliquée.
+CADDY_CANDIDATE=/tmp/Caddyfile.siral-maj
+# Sortie de la dernière commande passée à Caddy (pour le message d'erreur).
+CADDY_OUT="$STATE/caddy.out"
+
+# Conteneur Caddy en service de ce déploiement (vide : absent ou arrêté).
+caddy_container() {
+  $COMPOSE ps -q caddy 2>/dev/null | head -n 1
+}
+
+# Copie le Caddyfile du dépôt dans le conteneur $1, puis y lance
+# « caddy $2 » (validate | reload) sur cette copie.
+caddy_run() {
+  : > "$CADDY_OUT"
+  docker exec -i "$1" sh -c "cat > $CADDY_CANDIDATE" < "$REPO/Caddyfile" >> "$CADDY_OUT" 2>&1 &&
+    docker exec "$1" caddy "$2" --config "$CADDY_CANDIDATE" --adapter caddyfile >> "$CADDY_OUT" 2>&1
+  rc=$?
+  cat "$CADDY_OUT" >> "$STATE/update.log"
+  return $rc
+}
+
+# 0 = configuration valide (ou Caddy absent : rien à vérifier).
+caddy_validate() {
+  c=$(caddy_container)
+  if [ -z "$c" ]; then
+    log "Caddy absent ou arrêté : configuration non vérifiée"
+    return 0
+  fi
+  log "vérification de la configuration Caddy (caddy validate)"
+  caddy_run "$c" validate
+}
+
+# 0 = configuration rechargée (ou Caddy absent). En cas d'échec, Caddy garde
+# l'ancienne configuration : le site reste en service.
+caddy_reload() {
+  c=$(caddy_container)
+  [ -n "$c" ] || return 0
+  log "rechargement de la configuration Caddy (sans coupure)"
+  caddy_run "$c" reload
+}
+
+# Cause donnée par Caddy (sa ligne « Error: »), à défaut la fin de sa sortie :
+# ses lignes de journal, verbeuses, la repousseraient au-delà de la longueur
+# affichée dans l'app.
+caddy_error() {
+  e=$(grep '^Error:' "$CADDY_OUT" 2>/dev/null | tail -n 1)
+  [ -n "$e" ] || e=$(tail -n 3 "$CADDY_OUT" 2>/dev/null | tr '\n' ' ')
+  printf '%s' "$e"
+}
+
+CADDY_INVALID="Configuration Caddy (Caddyfile) invalide"
+CADDY_RELOAD_FAILED="Application à jour, mais Caddy n'a pas rechargé sa configuration (l'ancienne reste en service) : relancez « Reconstruire »"
 
 # git refuse par défaut un dépôt appartenant à un autre utilisateur (celui de l'hôte)
 git config --global --add safe.directory "$REPO" 2>/dev/null
@@ -105,6 +172,12 @@ do_apply() {
     write_status error pull "Avance rapide impossible : le dépôt du serveur a divergé — intervention SSH requise"
     return
   fi
+  write_status updating caddy ""
+  if ! caddy_validate; then
+    rollback_to "$prev_sha"
+    write_status error caddy "$CADDY_INVALID : mise à jour annulée, rien n'a été modifié — $(caddy_error)"
+    return
+  fi
   write_status updating build ""
   free_space
   if ! $COMPOSE build $(services_to_update) >> "$STATE/update.log" 2>&1; then
@@ -119,6 +192,10 @@ do_apply() {
     return
   fi
   do_check
+  if ! caddy_reload; then
+    write_status error caddy "$CADDY_RELOAD_FAILED — $(caddy_error)"
+    return
+  fi
   write_status done done "Mise à jour appliquée"
   log "── mise à jour terminée : $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) ──"
 }
@@ -147,6 +224,11 @@ services_to_update() {
 do_rebuild() {
   [ "$(wc -c < "$STATE/update.log" 2>/dev/null || echo 0)" -gt 2000000 ] && : > "$STATE/update.log"
   log "── reconstruction forcée (version inchangée) ──"
+  write_status updating caddy ""
+  if ! caddy_validate; then
+    write_status error caddy "$CADDY_INVALID : reconstruction annulée — $(caddy_error)"
+    return
+  fi
   write_status updating build ""
   free_space
   if ! $COMPOSE build $(services_to_update) >> "$STATE/update.log" 2>&1; then
@@ -159,6 +241,10 @@ do_rebuild() {
     return
   fi
   do_check
+  if ! caddy_reload; then
+    write_status error caddy "$CADDY_RELOAD_FAILED — $(caddy_error)"
+    return
+  fi
   write_status done done "Reconstruction terminée"
   log "── reconstruction terminée : $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) ──"
 }

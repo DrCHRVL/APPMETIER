@@ -200,17 +200,40 @@ C'est le conteneur **updater** (installé par `docker compose up -d --build`)
 qui fait le travail : il est le seul à toucher au dépôt git et à Docker,
 l'app lui transmet la demande par un volume partagé.
 
+Le proxy HTTPS (Caddy) est pris en charge à chaque mise à jour :
+
+1. **avant toute reconstruction**, la nouvelle configuration (`Caddyfile`) est
+   vérifiée par Caddy lui-même (`caddy validate`). Si elle est invalide, la
+   mise à jour est annulée et rien n'est modifié : l'app affiche l'erreur
+   donnée par Caddy ;
+2. **une fois l'app redémarrée**, Caddy recharge sa configuration à chaud,
+   sans coupure. Sans changement de configuration, ce rechargement ne fait rien.
+
+Le bouton « Reconstruire » suit les mêmes deux étapes.
+
+> **Ce que la mise à jour depuis l'app ne touche pas** : le conteneur
+> **updater** lui-même (`scripts/updater.sh`, `Dockerfile.updater`) et les
+> réglages de Caddy dans `docker-compose.yml` (image, ports). Quand ils
+> changent, faites une mise à jour manuelle (ci-dessous).
+
 > **Installation déployée avant l'arrivée de l'updater ?** Faites une
 > dernière mise à jour manuelle (commandes ci-dessous) pour l'installer ;
 > toutes les suivantes se feront depuis l'app.
 
-Équivalent manuel en SSH, si besoin :
+Équivalent manuel en SSH, si besoin (met aussi à jour l'updater) :
 
 ```bash
 cd ~/siral
 git pull
+# vérifier la configuration de Caddy AVANT d'aller plus loin
+docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose up -d --build
+# Caddy relit son Caddyfile (quelques secondes de coupure)
+docker compose restart caddy
 ```
+
+Si la vérification affiche une erreur, n'allez pas plus loin : signalez-la.
+Elle ne touche pas le site en service.
 
 ## 8. Dépannage rapide
 
@@ -220,6 +243,7 @@ docker compose up -d --build
 | Certificat HTTPS absent | le DNS pointe-t-il bien sur l'IP ? `dig +short votre-domaine` |
 | « Code d'enrôlement incorrect » | valeur `SIRAL_SETUP_CODE` dans `.env`, puis `docker compose up -d` |
 | Phrase secrète refusée | c'est la bonne phrase ? (insensible aux espaces de début/fin — sinon, irrécupérable : restaurer un snapshot) |
+| La MAJ in-app s'arrête sur « Configuration Caddy invalide » | rien n'a été modifié, le site tourne comme avant ; l'erreur de Caddy (fichier, ligne) est affichée : à corriger dans le dépôt |
 | La MAJ in-app échoue ou « service non installé » | `docker compose ps updater`, puis `docker compose logs updater` ; journal détaillé : fichier `update.log` du volume `siral_updater-state` |
 
 ---
