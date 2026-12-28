@@ -29,7 +29,7 @@ const PORT = 18700 + Math.floor(Math.random() * 200)
 process.env.SIRAL_DATA_DIR = DATA_DIR
 process.env.SIRAL_ATTACHE_MASTER_KEY = crypto.randomBytes(32).toString('hex')
 
-const { encryptJson } = await import(`${REPO}/scripts/attache/crypto.mjs`)
+const { encryptJson, decryptJson } = await import(`${REPO}/scripts/attache/crypto.mjs`)
 const { grantKeyring } = await import(`${REPO}/scripts/attache/keyring.mjs`)
 
 // ── Clés : global + ctx-crimorg, remises comme depuis le navigateur admin
@@ -50,6 +50,9 @@ const enquetes = [{
 const syncData = { enquetes, audienceResultats: {}, customTags: [], alertRules: [], version: 3 }
 const envelope = encryptJson(keyCtx, { data: syncData, metadata: { lastModified: new Date().toISOString(), modifiedBy: 'test', version: 3 } })
 fs.writeFileSync(path.join(DATA_DIR, 'vaults', 'ctx-crimorg.json'), JSON.stringify(envelope))
+fs.writeFileSync(path.join(DATA_DIR, 'vaults', 'instructions-Admin_TEST.json'), JSON.stringify(encryptJson(keyGlobal, {
+  version: 1, deletedIds: [], dossiers: [{ id: 42, numeroInstruction: 'JIRS AC 26/01', numeroParquet: '85103/843/2026', dateMiseAJour: '2026-06-01T10:00:00.000Z', misEnExamen: [] }],
+})))
 
 // ── Démarrage du service (comme le sidecar docker)
 const child = spawn('node', [path.join(REPO, 'scripts/attache-service.mjs')], {
@@ -147,6 +150,42 @@ try {
   attendu('à-faire visible à la relecture', (relu.body?.result?.content?.[0]?.text || '').includes('Vérifier la ligne du connecteur'))
   const auditPath = path.join(DATA_DIR, 'attache', 'audit.jsonl')
   attendu('écriture auditée (audit.jsonl)', fs.existsSync(auditPath) && fs.readFileSync(auditPath, 'utf8').trim().length > 0)
+
+  // ── lien de téléversement : enquête et instruction
+  const lienPour = async (args, headers = { 'x-siral-origine': 'https://siral.test', 'x-siral-compte': 'admin', 'x-siral-client': 'c1' }) => {
+    const res = await fetch(`http://127.0.0.1:${PORT}/mcp`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-attache-secret': BRIDGE, ...headers },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'lien_televersement', arguments: args } }),
+    })
+    const { result } = await res.json()
+    return { err: Boolean(result.isError), ...JSON.parse(result.content[0].text) }
+  }
+  const televersement = async (jeton, nom, octets) => {
+    const res = await fetch(`http://127.0.0.1:${PORT}/televersement?jeton=${jeton}${nom ? `&nom=${encodeURIComponent(nom)}` : ''}`, {
+      method: octets ? 'POST' : 'GET', headers: { 'x-attache-secret': BRIDGE }, body: octets,
+    })
+    return { status: res.status, body: await res.json() }
+  }
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), crypto.randomBytes(12 * 1024 * 1024)]) // au-delà de la limite base64
+  const lienEnq = await lienPour({ numero: '2026/000123 - RESEAU TEST', module: 'enquete', zone: 'PV' })
+  attendu('lien enquête rendu', !lienEnq.err && lienEnq.url?.startsWith('https://siral.test/api/mcp/televersement/'), JSON.stringify(lienEnq).slice(0, 200))
+  const jetonEnq = lienEnq.url.split('/').pop()
+  const verif = await televersement(jetonEnq)
+  attendu('lien vérifiable, connexion d\'origine rendue', verif.status === 200 && verif.body.user === 'admin' && verif.body.clientId === 'c1')
+  const depot = await televersement(jetonEnq, 'PV synthèse.pdf', pdf)
+  attendu('PDF de 12 Mo déposé dans PV/', depot.status === 200 && depot.body.chemin === 'PV/PV_synthese.pdf' && depot.body.taille === pdf.length, JSON.stringify(depot.body))
+  const homonyme = await televersement(jetonEnq, 'PV synthèse.pdf', pdf)
+  attendu('même lien réutilisable, homonyme suffixé', homonyme.body.chemin === 'PV/PV_synthese_1.pdf', JSON.stringify(homonyme.body))
+  const coffre = decryptJson(keyCtx, JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'vaults', 'ctx-crimorg.json'), 'utf8')))
+  attendu('pièces inscrites dans la fiche', coffre.data.enquetes[0].documents.filter((d) => d.cheminRelatif.startsWith('PV/')).length === 2)
+  attendu('contenu non PDF refusé', (await televersement(jetonEnq, 'faux.pdf', Buffer.from('rien'))).status === 400)
+  attendu('extension refusée', (await televersement(jetonEnq, 'a.exe', pdf)).status === 400)
+  attendu('jeton inconnu → 404', (await televersement('x'.repeat(43), 'a.pdf', pdf)).status === 404)
+  const lienInstru = await lienPour({ numero: '85103/843/2026', module: 'instruction' })
+  const depotInstru = await televersement(lienInstru.url.split('/').pop(), 'RD.pdf', pdf)
+  attendu('instruction : PDF déposé en DML/', depotInstru.body.chemin === 'DML/RD.pdf' && depotInstru.body.dossier === 'JIRS AC 26/01', JSON.stringify(depotInstru.body))
+  attendu('dossier inconnu : pas de lien', (await lienPour({ numero: 'NOPE', module: 'instruction' })).err)
+  attendu('sans origine publique : erreur explicite', (await lienPour({ numero: '85103/843/2026', module: 'instruction' }, {})).err)
 
   // ── outil inconnu : erreur JSON-RPC propre
   const inconnu = await mcp({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'sous_agents', arguments: { taches: [] } } })

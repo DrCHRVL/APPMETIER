@@ -298,6 +298,17 @@ export async function refreshAccess(input: { refreshToken: string, clientId: str
 
 export interface ConnectorPrincipal { user: string, clientId: string, clientName: string }
 
+/** Le compte est-il (toujours) administrateur du TJ confié ? */
+function compteAdmin(user: string): boolean {
+  const account = findAccount(user)
+  return Boolean(account && account.role === 'admin' && accountTjs(account).includes(attacheTjId()))
+}
+
+/** Connexion à l'origine d'un lien de téléversement : ni révoquée, ni rétrogradée. */
+export function connexionValide(user: string, clientId: string): boolean {
+  return connectorActive() && compteAdmin(user) && Boolean(findClient(clientId))
+}
+
 /**
  * Valide un Bearer : jeton d'accès connu, non expiré, ET compte toujours
  * administrateur du TJ confié (une rétrogradation coupe l'accès sans délai).
@@ -309,8 +320,7 @@ export function validateAccessToken(bearer: string | null): ConnectorPrincipal |
   const h = sha256(bearer)
   const rec = s.tokens.find((t) => t.kind === 'access' && safeHashEqual(t.h, h))
   if (!rec || rec.exp < Date.now()) return null
-  const account = findAccount(rec.user)
-  if (!account || account.role !== 'admin' || !accountTjs(account).includes(attacheTjId())) return null
+  if (!compteAdmin(rec.user)) return null
   const client = s.clients.find((c) => c.id === rec.clientId)
   // horodatage d'usage, au plus une écriture par minute par jeton
   const last = rec.lastUsedAt ? Date.parse(rec.lastUsedAt) : 0
