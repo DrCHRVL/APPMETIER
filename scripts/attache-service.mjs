@@ -19,6 +19,7 @@ import crypto from 'node:crypto'
 import { loadMasterKey } from './attache/crypto.mjs'
 import { loadKeyring, grantKeyring, revokeKeyring, keyringStatus, allowedScopes } from './attache/keyring.mjs'
 import { handleConnectorMessage } from './attache-mcp.mjs'
+import { lireLien, televerser } from './attache/televersement.mjs'
 import { attacheTj, docServerKey, attacheContentieux, readState, writeState, fixSharedPermissions, writeCollectionEnvelopeRaw, deleteCollectionEnvelopeRaw, writeSingleEnvelopeRaw } from './attache/store.mjs'
 import { audit } from './attache/journal.mjs'
 import { inNightWindow } from './attache/ordonnancement.mjs'
@@ -102,7 +103,7 @@ function json(res, code, data) {
   res.end(JSON.stringify(data))
 }
 
-async function readBody(req, maxBytes = 2 * 1024 * 1024) {
+async function readOctets(req, maxBytes) {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks = []
@@ -111,12 +112,15 @@ async function readBody(req, maxBytes = 2 * 1024 * 1024) {
       if (size > maxBytes) { reject(new Error('Corps trop volumineux')); req.destroy(); return }
       chunks.push(c)
     })
-    req.on('end', () => {
-      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}) }
-      catch { reject(new Error('JSON invalide')) }
-    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
     req.on('error', reject)
   })
+}
+
+async function readBody(req, maxBytes = 2 * 1024 * 1024) {
+  const octets = await readOctets(req, maxBytes)
+  try { return octets.length ? JSON.parse(octets.toString('utf8')) : {} }
+  catch { throw new Error('JSON invalide') }
 }
 
 // ── Apprentissage : consolidation périodique de la mémoire ──
@@ -878,9 +882,33 @@ const server = http.createServer(async (req, res) => {
       // trousseau rechargé à chaque message, écritures
       // auditées sous le contexte « connecteur ».
       const message = await readBody(req, 16 * 1024 * 1024)
-      const out = await handleConnectorMessage(message)
+      const out = await handleConnectorMessage(message, {
+        origine: req.headers['x-siral-origine'],
+        user: decodeURIComponent(req.headers['x-siral-compte'] || ''),
+        clientId: decodeURIComponent(req.headers['x-siral-client'] || ''),
+      })
       if (out === null) { res.writeHead(202); return res.end() }
       return json(res, 200, out)
+    }
+
+    // Lien de téléversement du connecteur (outil lien_televersement) : GET =
+    // l'app vérifie le lien AVANT d'accepter le fichier, POST = le dépôt.
+    if (url.pathname === '/televersement') {
+      const lien = lireLien(url.searchParams.get('jeton'))
+      if (!lien) return json(res, 404, { error: 'Lien inconnu, expiré ou épuisé' })
+      if (req.method === 'GET') return json(res, 200, { user: lien.user, clientId: lien.clientId })
+      const octets = await readOctets(req, 50 * 1024 * 1024)
+      const keys = loadKeyring()
+      if (!keys) return json(res, 403, { error: 'Trousseau non remis ou révoqué' })
+      const nom = url.searchParams.get('nom')
+      try {
+        const out = await televerser(keys, lien, nom, octets)
+        await audit(keys, 'outil', { outil: 'televersement', contexte: 'connecteur', args: JSON.stringify({ numero: out.dossier, chemin: out.chemin, taille: out.taille }) })
+        return json(res, 200, out)
+      } catch (e) {
+        await audit(keys, 'outil_erreur', { outil: 'televersement', contexte: 'connecteur', erreur: String(e?.message || e) }).catch(() => {})
+        return json(res, 400, { error: String(e?.message || e) })
+      }
     }
 
     if (route === 'GET /usage') {

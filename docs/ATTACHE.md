@@ -39,8 +39,10 @@ le dépôt de pièces. Les outils correspondants du connecteur
 (`remettre_livrable`, `signaler`, `poser_question`, `produire_document`,
 `production_*`, `boite_*`, `depot_*`, `ranger_document`…) n'existent plus.
 
-Seules exceptions : `joindre_document` et `instru_joindre_document` joignent
-un fichier rédigé depuis Claude web (.docx, .pdf, .odt, .doc ; 10 Mo max,
+Seules exceptions : `lien_televersement` (voie normale — voir
+[CONNECTEUR-CLAUDE-WEB.md](CONNECTEUR-CLAUDE-WEB.md#téléverser-des-fichiers)) et,
+pour les petits fichiers, `joindre_document` et `instru_joindre_document`, qui
+joignent un fichier rédigé depuis Claude web (.docx, .pdf, .odt, .doc ; 10 Mo max,
 contenu en base64) aux pièces d'une enquête ou d'un dossier d'instruction. Le
 fichier est rangé dans la zone « Actes » de l'enquête (et inscrit dans sa
 liste de documents) ou dans l'« Archive DML » de l'instruction, original

@@ -41,7 +41,8 @@ import { saveKbEntry, setKbMeta, setKbReflexe, listKb, readKbEntryPage, searchKb
 import { runSubagents } from './attache/subagents.mjs'
 import { listInstructionDossiers, instructionDossierMarkdown } from './attache/instru.mjs'
 import { modifierDossierInstruction, elementInstruction, misEnExamenInstruction, COLLECTIONS_INSTRUCTION } from './attache/instruEcriture.mjs'
-import { joindreDocumentInstruction, joindreDocumentEnquete } from './attache/instruPieces.mjs'
+import { joindreDocumentInstruction, joindreDocumentEnquete, ZONES_ENQUETE } from './attache/instruPieces.mjs'
+import { creerLienTeleversement } from './attache/televersement.mjs'
 import { enregistrerAudience, enregistrerAudienceInstruction, resultatAudienceMarkdown, ISSUES_AUDIENCE, DECISIONS_AUDIENCE } from './attache/audience.mjs'
 import { listerEntraide, lireEntraide, statsEntraide, referentielEntraide, creerEntraide, importerEntraide, modifierEntraide, completerEntraide, evenementEntraide, autoriteEntraide, EVENEMENTS_ENTRAIDE } from './attache/entraide.mjs'
 import { addProposition, listPropositions, modifierProposition, retirerProposition } from './attache/propositions.mjs'
@@ -85,7 +86,7 @@ const OUTILS_DOSSIER_INTERDITS_RUN_AUTONOME = new Set([
   'enregistrer_acte', 'acter_prolongation', 'modifier_acte', 'classer_note', 'modifier_cr',
   'ajouter_todo', 'terminer_todo', 'ajouter_natinfs', 'creer_dossier',
   'modifier_dossier', 'archiver_dossier', 'ajouter_mec', 'modifier_mec',
-  'enregistrer_audience', 'joindre_document', 'pieces_rattacher',
+  'enregistrer_audience', 'joindre_document', 'lien_televersement', 'pieces_rattacher',
   'instru_modifier_dossier', 'instru_element', 'instru_mis_en_examen', 'instru_enregistrer_audience', 'instru_joindre_document',
   'entraide_creer', 'entraide_modifier', 'entraide_completer', 'entraide_evenement', 'entraide_autorite', 'entraide_importer',
   'actualiser_description',
@@ -741,8 +742,24 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
     write: true,
   },
   {
+    name: 'lien_televersement',
+    description: 'TÉLÉVERSE DES FICHIERS (.pdf, .docx, .doc, .odt ; 50 Mo max chacun, 20 par lien) dans un dossier d\'ENQUÊTE ou d\'INSTRUCTION — voie normale pour les fichiers que le magistrat a joints à la conversation ou que tu as produits. Rend un lien temporaire (30 min) et la commande curl à lancer depuis ton environnement d\'exécution de code, une fois par fichier : le contenu ne passe pas par la conversation. Original intact, chiffré, visible dans l\'application ; un homonyme n\'est jamais écrasé. Rangement : zone choisie pour une enquête, « Archive DML » pour une instruction. Ne communique le lien à personne. RÉSERVÉ à une instruction EXPLICITE du magistrat.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        numero: { type: 'string', description: 'N° de l\'enquête, ou n° d\'instruction / de parquet du dossier d\'instruction' },
+        module: { type: 'string', enum: ['enquete', 'instruction'] },
+        zone: { type: 'string', enum: ZONES_ENQUETE, description: 'Enquête seulement — zone de rangement (défaut "Actes" ; "PV" pour les procès-verbaux).' },
+      },
+      required: ['numero', 'module'],
+    },
+    handler: async (a, { connexion }) => creerLienTeleversement(keys, a, connexion),
+    write: true,
+    connecteurSeul: true,
+  },
+  {
     name: 'joindre_document',
-    description: 'JOINT UN FICHIER (.docx, .pdf, .odt, .doc) aux pièces d\'une ENQUÊTE : l\'acte rédigé (requête, soit-transmis, réquisitions…) est rangé dans la zone « Actes » du dossier et apparaît dans sa liste de documents — original intact, chiffré, ouvrable depuis l\'application, relisible par lire_document. `contenuBase64` = le fichier ENTIER encodé en base64 (10 Mo max). Un homonyme n\'est jamais écrasé (suffixe _1, _2…). Pour un dossier d\'instruction : instru_joindre_document. RÉSERVÉ à une instruction EXPLICITE du magistrat.',
+    description: 'JOINT UN FICHIER (.docx, .pdf, .odt, .doc) aux pièces d\'une ENQUÊTE : l\'acte rédigé (requête, soit-transmis, réquisitions…) est rangé dans la zone « Actes » du dossier et apparaît dans sa liste de documents — original intact, chiffré, ouvrable depuis l\'application, relisible par lire_document. `contenuBase64` = le fichier ENTIER encodé en base64 (10 Mo max). Réservé aux PETITS fichiers : dès que le fichier existe dans ton environnement d\'exécution, préfère lien_televersement. Un homonyme n\'est jamais écrasé (suffixe _1, _2…). Pour un dossier d\'instruction : instru_joindre_document. RÉSERVÉ à une instruction EXPLICITE du magistrat.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -757,7 +774,7 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
   },
   {
     name: 'instru_joindre_document',
-    description: 'JOINT UN FICHIER (.docx, .pdf, .odt, .doc) aux pièces d\'un dossier d\'INSTRUCTION : l\'acte rédigé (réquisitions sur DML, rapport d\'appel, RD…) est rangé dans l\'« Archive DML » du dossier — original intact, chiffré, ouvrable depuis l\'application, relisible par lire_document. `contenuBase64` = le fichier ENTIER encodé en base64 (10 Mo max). Un homonyme n\'est jamais écrasé (suffixe _1, _2…). RÉSERVÉ à une instruction EXPLICITE du magistrat.',
+    description: 'JOINT UN FICHIER (.docx, .pdf, .odt, .doc) aux pièces d\'un dossier d\'INSTRUCTION : l\'acte rédigé (réquisitions sur DML, rapport d\'appel, RD…) est rangé dans l\'« Archive DML » du dossier — original intact, chiffré, ouvrable depuis l\'application, relisible par lire_document. `contenuBase64` = le fichier ENTIER encodé en base64 (10 Mo max). Réservé aux PETITS fichiers : dès que le fichier existe dans ton environnement d\'exécution, préfère lien_televersement. Un homonyme n\'est jamais écrasé (suffixe _1, _2…). RÉSERVÉ à une instruction EXPLICITE du magistrat.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1958,6 +1975,7 @@ export async function dispatchMcp(req, options = {}) {
     exclure = null,
     serverName = 'siral-attache',
     instructions = null,
+    connexion = null,
   } = options
   const { id, method, params } = req || {}
   const reply = (result) => (id !== undefined ? { jsonrpc: '2.0', id, result } : null)
@@ -1980,6 +1998,7 @@ export async function dispatchMcp(req, options = {}) {
     let availableTools = IS_SUBAGENT || isSubagent
       ? TOOLS.filter((t) => !t.write && !t.mainOnly && t.name !== 'sous_agents')
       : TOOLS
+    if (contexte !== 'connecteur') availableTools = availableTools.filter((t) => !t.connecteurSeul)
     if (exclure) availableTools = availableTools.filter((t) => !exclure.has(t.name))
     if (method === 'tools/list') {
       return reply({ tools: availableTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) })
@@ -1998,7 +2017,7 @@ export async function dispatchMcp(req, options = {}) {
       }
       const args = params?.arguments || {}
       try {
-        const result = await tool.handler(args)
+        const result = await tool.handler(args, { connexion })
         if (tool.write) {
           await audit(keys, 'outil', { outil: tool.name, contexte, args: JSON.stringify(args).slice(0, 2000) })
         }
@@ -2044,15 +2063,17 @@ const INSTRUCTIONS_CONNECTEUR = [
   'TRAVAIL DE FOND SUR UN DOSSIER (réquisitoire définitif, synthèse générale, dépouillement) : dossier_global — TOUTES les pièces en texte dans un seul fichier : en tête la fiche du dossier, la chronologie et le registre des pièces ; puis le sommaire et un bloc par pièce, classées par THÈME (auditions, synthese, telephonie, expertises, surveillances, decisions, autres — `theme` pour n\'en lire qu\'un), chaque pièce portant un numéro stable P-xxxx (citable d\'une conversation à l\'autre) et son chemin (la cote) ; paginé ; dossier volumineux : thème par thème ou pochette par pochette (panorama de dossier_arborescence). Pour LOCALISER sans tout lire : pieces_chercher (avec numero : un dossier ; SANS numero : TOUT le fonds — enquêtes archivées, instructions, documents de la carte — avec alternatives en OU et "expressions exactes"), registre_lire. Pour CROISER des affaires : registre_recouper (entités partagées, `entite` pour une valeur précise ; un pont marqué `pieceSuspecte` est un faux pont probable — pieces_mal_classees liste les pièces versées dans le mauvais dossier), carto_analyser et carto_chemin (sourcé).',
   'RÉDACTION DES ACTES : c\'est ICI, dans Claude web, qu\'ils se rédigent — l\'attaché de SIRAL ne rédige plus (il actualise, recoupe, prépare). Avant de rédiger : instructions_projet_lire (les instructions de référence du projet, tenues dans SIRAL et révisées sur les corrections du magistrat — elles peuvent être plus récentes que celles collées dans le projet), trames_lister / trame_lire (le plan-type du magistrat, qui PRIME sur un modele-* du même type), skills_lister / skill_lire (sa méthode), kb_chercher / kb_lire (son fond documentaire, documents ★ en réflexe), lire_dossier (NATINF enregistrés, mis en cause, échéancier) et chronologie_lire. Les instructions, la mémoire et la base de connaissances de ton projet Claude web PRIMENT sur ces ressources ; SIRAL les garde en mémoire et les améliore (propositions ✓/✗ du magistrat).',
   'Écritures (actes, CR, à-faire, NATINF, dossiers…) : réservées aux instructions explicites du magistrat — en cas de doute, demande-lui dans la conversation avant d\'écrire. Chaque écriture est versionnée (réversible) et journalisée dans son audit ; les données partagées sont signées de son nom, jamais « IA ».',
-  'Un acte rédigé ici se LIVRE ICI, dans la conversation (texte complet prêt à signer, ou fichier Word si le magistrat le demande) — il n\'est JAMAIS rangé dans SIRAL et il n\'y a AUCUN acte à valider dans SIRAL : ne l\'annonce jamais (« valider l\'acte dans SIRAL » est faux). Les analyses et synthèses restent elles aussi dans la conversation. Si le magistrat veut que la mesure (écoute, géolocalisation, prolongation) figure à l\'échéancier : enregistrer_acte / acter_prolongation, sur son instruction explicite.',
+  'Un acte rédigé ici se LIVRE ICI, dans la conversation (texte complet prêt à signer, ou fichier Word si le magistrat le demande) — il n\'est PAS rangé dans SIRAL, sauf si le magistrat demande expressément de l\'y déposer (voir TÉLÉVERSER), et il n\'y a AUCUN acte à valider dans SIRAL : ne l\'annonce jamais (« valider l\'acte dans SIRAL » est faux). Les analyses et synthèses restent elles aussi dans la conversation. Si le magistrat veut que la mesure (écoute, géolocalisation, prolongation) figure à l\'échéancier : enregistrer_acte / acter_prolongation, sur son instruction explicite.',
+  'TÉLÉVERSER DES FICHIERS (PDF, Word, ODT) dans un dossier d\'enquête ou d\'instruction, sur demande du magistrat : lien_televersement, puis la commande curl rendue, une fois par fichier. Ne réponds jamais que tu ne peux pas téléverser sans l\'avoir essayé.',
 ].join('\n')
 
 /**
  * Point d'entrée du connecteur : un message (ou un lot) JSON-RPC venu de
  * Claude web via l'app puis le service. Recharge le trousseau à CHAQUE
  * message — une révocation (panneau ou clé-maître changée) vaut sur-le-champ.
+ * `connexion` : origine publique, compte et client OAuth, transmis par l'app.
  */
-export async function handleConnectorMessage(message) {
+export async function handleConnectorMessage(message, connexion = null) {
   keys = loadKeyring()
   const options = {
     isSubagent: false,
@@ -2060,6 +2081,7 @@ export async function handleConnectorMessage(message) {
     exclure: OUTILS_HORS_CONNECTEUR,
     serverName: 'siral',
     instructions: INSTRUCTIONS_CONNECTEUR,
+    connexion,
   }
   if (Array.isArray(message)) {
     const out = []

@@ -48,13 +48,14 @@ export function requireAttacheAdmin(req: Request) {
   return session
 }
 
-/** Relaie une requête JSON vers le service attaché. */
-export async function attacheFetch(pathname: string, init?: { method?: string, body?: unknown, timeoutMs?: number }): Promise<Response> {
+/** Relaie une requête vers le service attaché : corps JSON, ou octets bruts pour un ArrayBuffer. */
+export async function attacheFetch(pathname: string, init?: { method?: string, body?: unknown, timeoutMs?: number, headers?: Record<string, string> }): Promise<Response> {
   const secret = bridgeSecret()
   // `injoignable` distingue « service momentanément absent » de « fonctionnalité
   // désactivée » (404). Le navigateur s'en sert pour GARDER le module visible et
   // afficher le diagnostic, au lieu de faire disparaître l'assistant en silence.
   if (!secret) return jsonResponse({ error: 'Service attaché non configuré (secret absent)', injoignable: true }, { status: 503 })
+  const brut = init?.body instanceof ArrayBuffer
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), init?.timeoutMs ?? 30_000)
   try {
@@ -62,9 +63,10 @@ export async function attacheFetch(pathname: string, init?: { method?: string, b
       method: init?.method || 'GET',
       headers: {
         'x-attache-secret': secret,
-        ...(init?.body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(init?.body !== undefined ? { 'content-type': brut ? 'application/octet-stream' : 'application/json' } : {}),
+        ...init?.headers,
       },
-      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
+      body: brut ? (init!.body as ArrayBuffer) : init?.body !== undefined ? JSON.stringify(init.body) : undefined,
       signal: ctrl.signal,
       cache: 'no-store',
     })

@@ -22,8 +22,8 @@ d'y rédiger** : l'application n'a plus ni chat ni atelier d'actes.
   échéancier, chronologie), les **propositions d'actes** que l'attaché a
   pré-remplies, et le **fichier global** (`dossier_global`). L'acte rédigé
   **reste dans Claude web** : il est livré dans la conversation (texte prêt
-  à signer, ou Word) et n'est **jamais rangé dans SIRAL** — aucun acte à y
-  valider. Les synthèses et analyses restent elles aussi dans la
+  à signer, ou Word) et n'est **pas rangé dans SIRAL**, sauf demande expresse
+  (voir « Téléverser des fichiers ») — aucun acte à y valider. Les synthèses et analyses restent elles aussi dans la
   conversation. Une mesure à suivre à l'échéancier s'inscrit par
   `enregistrer_acte` / `acter_prolongation`, sur instruction explicite.
 - **L'attaché de SIRAL (service, runs CLI)** est un **analyste de fond**,
@@ -103,6 +103,27 @@ d'y rédiger** : l'application n'a plus ni chat ni atelier d'actes.
 Un outil de l'attaché est volontairement absent du connecteur :
 `sous_agents` (lancerait des runs CLI parallèles sur l'abonnement — Claude
 web orchestre déjà ses lectures). Les suppressions restent, comme pour l'attaché, manuelles.
+
+## Téléverser des fichiers
+
+« Verse ces cinq PDF au dossier 2026/000123, zone PV » → `lien_televersement`
+(`module` : `enquete` ou `instruction`). Le connecteur rend un lien temporaire ;
+Claude y envoie chaque fichier avec `curl` depuis son environnement d'exécution
+de code, sans recopier le contenu dans la conversation.
+
+- **Formats** : .pdf, .docx, .doc, .odt ; 50 Mo max par fichier.
+- **Rangement** : enquête → zone au choix (Actes par défaut, PV, Ecoutes,
+  Geoloc, DML), pièce inscrite dans la fiche ; instruction → « Archive DML ».
+  Un homonyme n'est jamais écrasé (suffixe `_1`, `_2`…).
+- **Le lien** : valable 30 minutes et 20 fichiers, pour un seul dossier ; il
+  permet d'ajouter une pièce, jamais de lire. Il meurt avec la connexion qui
+  l'a créé (révocation, connecteur désactivé, compte rétrogradé) et au
+  redémarrage du service. Chaque dépôt est audité.
+
+> **Réglage unique, côté claude.ai** : Paramètres → **Capacités** → exécution
+> de code activée, avec accès réseau, et le **domaine de SIRAL** ajouté aux
+> domaines autorisés. Sans cela, l'environnement de Claude ne peut pas joindre
+> SIRAL et l'envoi est refusé.
 
 ## Résultats d'audience dictés
 
@@ -303,7 +324,8 @@ de l'app consomme exactement les mêmes fonctions : si une règle évolue, elle
   `/api/mcp/oauth/*`).
 - Endpoints : `/api/mcp/oauth/register` (enregistrement dynamique),
   `/api/mcp/oauth/authorize` (session admin + consentement),
-  `/api/mcp/oauth/token` (échange + refresh).
+  `/api/mcp/oauth/token` (échange + refresh),
+  `/api/mcp/televersement/<jeton>` (dépôt d'un fichier, `multipart/form-data`).
 - État côté serveur : `mcp-connecteur.json` dans l'espace du TJ confié —
   clients, codes et jetons **hashés**, journal borné. Aucune donnée
   d'enquête n'y transite.

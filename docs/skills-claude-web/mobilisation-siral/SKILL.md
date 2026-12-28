@@ -3,8 +3,8 @@ name: mobilisation-siral
 description: >
   Mobiliser le connecteur SIRAL : trouver le bon dossier, lire données,
   pièces et fichier global, recouper une pièce versée (PV), rédiger ET
-  livrer ICI les actes avec les trames et skills du magistrat (jamais rangés
-  dans SIRAL), remettre synthèses et analyses dans SIRAL, inscrire les
+  livrer ICI les actes avec les trames et skills du magistrat (rangés
+  dans SIRAL sur demande expresse seulement), remettre synthèses et analyses dans SIRAL, inscrire les
   résultats d'audience. Déclencher dès que SIRAL est en jeu.
 ---
 
@@ -157,8 +157,9 @@ de la pièce) — visible dans les comptes-rendus et la chronologie.
    du dossier. Ce qui attend une confirmation du magistrat : `[À CONFIRMER]`
    (jamais `[À COMPLÉTER]`, `TODO` ni un acte squelettique).
 4. **Livraison ICI, dans la conversation** : l'acte complet, prêt à signer
-   (ou un fichier Word si le magistrat le demande). Il n'est **jamais rangé
-   dans SIRAL** et il n'y a **aucun acte à valider dans SIRAL** — ne jamais
+   (ou un fichier Word si le magistrat le demande). Il n'est **pas rangé
+   dans SIRAL**, sauf si le magistrat demande de l'y déposer
+   (`lien_televersement`), et il n'y a **aucun acte à valider dans SIRAL** — ne jamais
    écrire « valider l'acte dans SIRAL ». Les retouches se font ici, dans la
    conversation. Si le magistrat veut que la mesure (écoute, géolocalisation,
    prolongation) figure à l'échéancier : `enregistrer_acte` /
@@ -355,5 +356,6 @@ magistrat. Une proposition déjà tranchée ne se touche plus.
    cités) et la livrer ici, dans la conversation.
 6. Proposer dans la même réponse : `acter_prolongation` (mode `demande`)
    pour l'échéancier, `ajouter_natinfs` si le PV en révèle, CR de réception
-   (`classer_note`) — et rappeler que le PV lui-même reste à téléverser
-   dans l'app s'il doit rejoindre le dossier.
+   (`classer_note`) — et proposer de verser le PV lui-même au dossier :
+   `lien_televersement` (zone `PV`), puis la commande `curl` rendue, une fois
+   par fichier.

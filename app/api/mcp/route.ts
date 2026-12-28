@@ -55,6 +55,12 @@ export async function POST(req: Request) {
     const res = await attacheFetch('/mcp', {
       method: 'POST',
       body: message,
+      // pour lien_televersement : l'adresse publique et la connexion à revérifier au dépôt
+      headers: {
+        'x-siral-origine': rpFromRequest(req).origin,
+        'x-siral-compte': encodeURIComponent(principal.user),
+        'x-siral-client': encodeURIComponent(principal.clientId),
+      },
       timeoutMs: isHandshake(message) ? RELAY_TIMEOUT_HANDSHAKE_MS : RELAY_TIMEOUT_TOOL_MS,
     })
     if (res.status === 202) return new Response(null, { status: 202 })
