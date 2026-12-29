@@ -25,6 +25,7 @@ import { saveTrame, readTrame, safeTrameName, MODELE_PREFIX } from './trames.mjs
 import { saveSkill, readSkill, safeSkillName, AUTO_SKILL_PREFIX } from './skills.mjs'
 import { readInstructionsProjet, writeInstructionsProjet, INSTRUCTIONS_PROJET_MAX } from './instructionsProjet.mjs'
 import { audit } from './journal.mjs'
+import { verifierDescriptionActe } from './acteTypes.mjs'
 import { recordLearningSignal } from './apprentissage.mjs'
 
 const FILE = () => attacheDir('propositions.json')
@@ -78,6 +79,7 @@ async function save(keys, propositions) {
 export async function addProposition(keys, { numero, type, payload, source, titre }) {
   if (!TYPES.includes(type)) throw new Error(`Type inconnu : ${type}`)
   if (!payload || typeof payload !== 'object') throw new Error('Payload requis')
+  if (type === 'acte') verifierDescriptionActe(payload.description)
   // normalisé une fois : jamais de « undefined » littéral stocké (un lien
   // transversal arrive sans numéro).
   numero = String(numero || '').trim()

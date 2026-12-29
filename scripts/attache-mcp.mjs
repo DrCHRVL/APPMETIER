@@ -58,6 +58,7 @@ import { recordLearningSignal, pendingSignals, learningState, learningMetrics, m
 import { bilanStatistiques } from './attache/statistiques.mjs'
 import { genererGraphique, genererGraphiques, GRAPHIQUES } from './attache/statsGraphiques.mjs'
 import { ecranStatistiques, anneesDisponibles } from './attache/statsEcran.mjs'
+import { REGLE_DESCRIPTION_ACTE } from './attache/acteTypes.mjs'
 
 // `let` : le connecteur (service, longue durée de vie) recharge le trousseau
 // à chaque message — une révocation vaut immédiatement, comme pour les runs
@@ -371,7 +372,7 @@ const TOOLS = [
         cible: { type: 'string', description: 'Ligne/personne visée (écoute)' },
         objet: { type: 'string', description: 'Objet suivi (géolocalisation)' },
         type: { type: 'string', description: 'Catégorie de l\'AUTRE acte. Utilise EXACTEMENT l\'une de ces CLÉS quand elle s\'applique — la fiche légale (durée, autorisation JLD/procureur, date de fin, plafond de prolongations) est alors pré-remplie automatiquement, comme dans la fenêtre « Ajouter un acte » : art76 · imsi_donnees · imsi_interceptions · captation_images_public · captation_images_prive · sonorisation_prive · drone_public · drone_prive · captation_donnees_informatiques · activation_fixe · activation_mobile · infiltration. Une perquisition/ordonnance JLD sur enquête préliminaire relève d\'art76. N\'utilise un libellé libre (ex. « comparution art. 78 ») QUE si aucune catégorie ne convient — durée et date de fin ne seront alors pas pré-remplies.' },
-        description: { type: 'string' },
+        description: { type: 'string', description: REGLE_DESCRIPTION_ACTE },
         statut: { type: 'string', enum: ['en_cours', 'autorisation_pending'] },
       },
       required: ['numero', 'kind'],
@@ -391,7 +392,7 @@ const TOOLS = [
         date: { type: 'string', description: 'AAAA-MM-JJ — date d\'autorisation (autorisation_accordee) ou de pose (pose). Défaut : aujourd\'hui.' },
         cible: { type: 'string', description: 'champs : nouvelle ligne/cible (écoute)' },
         objet: { type: 'string', description: 'champs : nouvel objet (géoloc)' },
-        description: { type: 'string', description: 'champs : nouvelle description' },
+        description: { type: 'string', description: `champs : nouvelle description. ${REGLE_DESCRIPTION_ACTE}` },
         type: { type: 'string', description: 'champs : nouvelle catégorie (autres actes)' },
         dateDebut: { type: 'string', description: 'champs : nouvelle date de début (AAAA-MM-JJ)' },
         duree: { type: 'number', description: 'champs : nouvelle durée' },
@@ -1486,7 +1487,7 @@ operation "modifier"/"supprimer" : \`id\` = id de l'élément (visible dans lire
         datePose: { type: 'string', description: 'AAAA-MM-JJ — date de pose effective, seulement si elle est connue' },
         cible: { type: 'string' }, objet: { type: 'string' },
         type: { type: 'string', description: 'Catégorie de l\'AUTRE acte — mêmes CLÉS qu\'enregistrer_acte (art76, imsi_donnees, imsi_interceptions, captation_images_public, captation_images_prive, sonorisation_prive, drone_public, drone_prive, captation_donnees_informatiques, activation_fixe, activation_mobile, infiltration) pour pré-remplir la fiche légale ; libellé libre seulement si aucune catégorie ne convient.' },
-        description: { type: 'string' },
+        description: { type: 'string', description: REGLE_DESCRIPTION_ACTE },
         statut: { type: 'string', enum: ['en_cours', 'autorisation_pending'] },
         source: { type: 'string' },
       },
