@@ -18,8 +18,10 @@ import crypto from 'node:crypto'
 import { loadContentieux } from './dossier.mjs'
 import { loadOverlay, saveOverlay, emptyOverlay, normalizeMecName, mecCanonId } from './carto.mjs'
 
-const DOC_MAX = 400_000
-const DOCS_TOTAL_MAX = 1_000_000
+// Aucun plafond par document ni par dossier (un document n'est jamais coupé).
+// Seule borne : le total des documents de la carte — l'overlay est un coffre
+// écrit d'un bloc (80 Mo max côté serveur). Même valeur que le store.
+const CARTE_DOCS_TOTAL_MAX = 30_000_000
 const STATUTS = ['actif', 'dormant', 'decede', 'libere']
 const ROLES = ['lieutenant', 'chef_reseau']
 const ZONES = ['centre', 'N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
@@ -309,12 +311,12 @@ export async function cartoDossier(keys, a) {
     const nomDoc = str(v?.nom)
     const texte = String(v?.texte ?? '')
     if (!nomDoc || !texte.trim()) throw new Error('Chaque document versé exige nom et texte')
-    if (texte.length > DOC_MAX) throw new Error(`Document « ${nomDoc} » trop long (${texte.length} > ${DOC_MAX} caractères)`)
     nextDocs = nextDocs.filter((x) => str(x.nom).toLowerCase() !== nomDoc.toLowerCase())
     nextDocs.push({ id: 'doc_' + now.toString(36) + '_' + crypto.randomBytes(3).toString('hex'), nom: nomDoc, texte, addedAt: now })
   }
-  const total = nextDocs.reduce((n, x) => n + String(x.texte || '').length, 0)
-  if (total > DOCS_TOTAL_MAX) throw new Error(`Documents du dossier trop volumineux au total (${total} > ${DOCS_TOTAL_MAX} caractères)`)
+  const taille = (liste) => (liste || []).reduce((n, x) => n + String(x.texte || '').length, 0)
+  const total = taille(nextDocs) + (ov.dossiersExNihilo || []).filter((x) => x.id !== d.id).reduce((n, x) => n + taille(x.documents), 0)
+  if (total > CARTE_DOCS_TOTAL_MAX) throw new Error(`Documents de la carte trop volumineux au total (${total} > ${CARTE_DOCS_TOTAL_MAX} caractères, taille maximale du coffre) — rien n'a été versé`)
   d.documents = nextDocs.length ? nextDocs : undefined
 
   d.updatedAt = now
