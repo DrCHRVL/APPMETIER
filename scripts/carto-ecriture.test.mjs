@@ -101,6 +101,16 @@ attendu('zone posée puis retirée + tombstone', ov().tagZones.length === 0 && o
 const fiches = listerFiches(keys)
 attendu('carto_lire_fiches expose ids, aires, scores', fiches.dossiersExNihilo[0].id && fiches.aires.length === 1 && Array.isArray(fiches.scores))
 
+// Documents : jamais coupés (plus de plafond par document ni par dossier) ;
+// seule borne, le total des documents de la carte — refus en entier au-delà.
+const LONG = 'x'.repeat(1_200_000)
+await E.cartoDossier(keys, { action: 'modifier', dossier: 'Tirs Amiens nov. 2026', verserDocuments: [{ nom: 'dossier-complet.txt', texte: LONG }, { nom: 'tome-2.txt', texte: LONG }] })
+const docsLongs = ov().dossiersExNihilo[0].documents.filter((x) => x.texte.length === LONG.length)
+attendu('documents de 1,2 M de caractères versés en entier (2 dans le même dossier)', docsLongs.length === 2)
+const msgTotal = await refus(() => E.cartoDossier(keys, { action: 'modifier', dossier: 'Tirs Amiens nov. 2026', verserDocuments: [{ nom: 'enorme.txt', texte: 'y'.repeat(29_000_000) }] }))
+attendu('total de la carte borné : refus en entier, rien de coupé', /trop volumineux/.test(msgTotal) && !ov().dossiersExNihilo[0].documents.some((x) => x.nom === 'enorme.txt'), msgTotal)
+await E.cartoDossier(keys, { action: 'modifier', dossier: 'Tirs Amiens nov. 2026', retirerDocuments: ['dossier-complet.txt', 'tome-2.txt'] })
+
 // Suppressions en cascade
 await E.cartoDossier(keys, { action: 'supprimer', dossier: 'Tirs Amiens nov. 2026' })
 o = ov()

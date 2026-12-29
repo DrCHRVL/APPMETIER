@@ -22,8 +22,9 @@ import { Textarea } from '../ui/textarea';
 import { MecAutocompleteInput } from '../ui/MecAutocompleteInput';
 import type { GraphNode, MindmapGraph } from '@/utils/mindmapGraph';
 import {
-  DOSSIER_EXN_DOC_MAX_CHARS,
-  DOSSIER_EXN_DOCS_TOTAL_MAX_CHARS,
+  CARTE_DOCS_TOTAL_MAX_CHARS,
+  documentTronque,
+  useCartographieOverlayStore,
   type MecExNihilo,
   type DossierExNihilo,
   type DossierExNihiloDocument,
@@ -276,24 +277,29 @@ export const AddDossierModal: React.FC<AddDossierModalProps> = ({ isOpen, onClos
   };
 
   // Conversion locale en markdown (fileToMarkdown : PDF, DOCX, ODT, TXT…)
-  // avec double plafond : par document, et cumulé par dossier (le fichier
-  // d'overlay est synchronisé en un bloc entre postes).
+  // — INTÉGRALE : aucun plafond par document ni par dossier. Seule borne, le
+  // total des documents de toute la carte (taille maximale du coffre) : au-delà,
+  // le fichier est refusé en entier, jamais coupé.
   const handleDocFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setDocError(null);
     setDocConverting(true);
     try {
-      let totalChars = documents.reduce((sum, d) => sum + d.texte.length, 0);
+      // Total de la carte : les autres dossiers (store) + ce formulaire.
+      const autres = useCartographieOverlayStore.getState().dossiersExNihilo
+        .filter(d => d.id !== initial?.id)
+        .reduce((sum, d) => sum + (d.documents || []).reduce((n, x) => n + x.texte.length, 0), 0);
+      let totalChars = autres + documents.reduce((sum, d) => sum + d.texte.length, 0);
       const added: DossierExNihiloDocument[] = [];
       for (const file of Array.from(files)) {
-        const { markdown, avertissement } = await fileToMarkdown(file, { maxChars: DOSSIER_EXN_DOC_MAX_CHARS });
+        const { markdown, avertissement } = await fileToMarkdown(file, { maxChars: Infinity });
         const texte = (markdown || '').trim();
         if (!texte) {
           setDocError(`« ${file.name} » : aucun texte extrait${avertissement ? ` (${avertissement})` : ''}`);
           continue;
         }
-        if (totalChars + texte.length > DOSSIER_EXN_DOCS_TOTAL_MAX_CHARS) {
-          setDocError(`« ${file.name} » dépasserait le plafond du dossier (${Math.round(DOSSIER_EXN_DOCS_TOTAL_MAX_CHARS / 1000)} k caractères au total) — allège ou scinde.`);
+        if (totalChars + texte.length > CARTE_DOCS_TOTAL_MAX_CHARS) {
+          setDocError(`« ${file.name} » (${Math.round(texte.length / 1_000_000)} M car.) n'a pas été versé : les documents de la carte dépasseraient ${CARTE_DOCS_TOTAL_MAX_CHARS / 1_000_000} M caractères au total (taille maximale du coffre). Rien n'est coupé — verse-le plutôt au « Dossier complet » d'un dossier d'instruction.`);
           continue;
         }
         totalChars += texte.length;
@@ -536,6 +542,11 @@ export const AddDossierModal: React.FC<AddDossierModalProps> = ({ isOpen, onClos
                   <li key={d.id} className="flex items-center gap-2 text-xs bg-slate-50 border border-slate-200 rounded px-2 py-1.5">
                     <FileText className="h-3.5 w-3.5 text-slate-400 flex-shrink-0" />
                     <span className="flex-1 min-w-0 truncate" title={d.nom}>{d.nom}</span>
+                    {documentTronque(d.texte) && (
+                      <span className="text-[10px] text-amber-700 flex-shrink-0" title="Coupé par l'ancien plafond de 400 000 caractères : la suite n'a jamais été enregistrée. Retire-le et reverse l'original.">
+                        tronqué — à reverser
+                      </span>
+                    )}
                     <span className="text-[10px] text-slate-400 flex-shrink-0">
                       {d.texte.length >= 1000 ? `${Math.round(d.texte.length / 1000)} k car.` : `${d.texte.length} car.`}
                     </span>
