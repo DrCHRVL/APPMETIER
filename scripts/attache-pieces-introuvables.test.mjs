@@ -106,5 +106,15 @@ assert.match(lu.texte, /déjà là/, 'la pièce en place n\'a pas été écrasé
 r = piecesIntrouvables(keys, { numero: RENOMME })
 assert.equal(r.dossiers.length, 0, 'plus rien ne manque après rattachement')
 
+// Texte brut servi TEL QUEL : un « < » (courriel, OCR) ne doit plus effacer tout
+// ce qui le sépare du « > » suivant ; seul le HTML est débalisé.
+const BRUT = 'De : greffe <greffe@justice.fr\n[14] jugement du 19/12 : 52 mois\n[15] note d\'audience\nCc : parquet> fin'
+verse(docServerKey(AUTRE), 'PV/global.txt', BRUT)
+verse(docServerKey(AUTRE), 'PV/audition.md', BRUT)
+verse(docServerKey(AUTRE), 'PV/page.html', '<p>Bonjour <b>Maître</b></p>')
+assert.equal((await readDocumentText(keys, AUTRE, 'PV/global.txt')).texte, BRUT, 'un .txt est rendu intégralement')
+assert.equal((await readDocumentText(keys, AUTRE, 'PV/audition.md')).texte, BRUT, 'un .md est rendu intégralement')
+assert.equal((await readDocumentText(keys, AUTRE, 'PV/page.html')).texte, 'Bonjour Maître', 'le HTML reste débalisé')
+
 fs.rmSync(SCRATCH, { recursive: true, force: true })
 console.log('✓ pièces introuvables : renommage, bureau, chemins canoniques, rattachement sans écrasement')
