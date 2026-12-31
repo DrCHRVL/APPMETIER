@@ -97,6 +97,9 @@ de la pièce) — visible dans les comptes-rendus et la chronologie.
   de pochette, repartir à `offset:0`). Une pièce longue se lit de même en
   plusieurs pages : tant que `lire_document` renvoie `offsetSuivant`, la
   suite existe — la relire avec `offset` avant de conclure quoi que ce soit.
+- `telecharger_piece` : le **fichier original** d'une pièce (PDF signé
+  compris), à récupérer par la commande `curl` rendue ; pour le texte seul,
+  `lire_document` suffit.
 - **Pages images** : les marqueurs `[page N : image sans couche texte]`
   signalent les annexes en images (captures d'écran, planches photo,
   tapissages). Elles ne sont PAS océrisées par défaut — le texte océrisé

@@ -152,10 +152,10 @@ try {
   attendu('écriture auditée (audit.jsonl)', fs.existsSync(auditPath) && fs.readFileSync(auditPath, 'utf8').trim().length > 0)
 
   // ── lien de téléversement : enquête et instruction
-  const lienPour = async (args, headers = { 'x-siral-origine': 'https://siral.test', 'x-siral-compte': 'admin', 'x-siral-client': 'c1' }) => {
+  const lienPour = async (args, headers = { 'x-siral-origine': 'https://siral.test', 'x-siral-compte': 'admin', 'x-siral-client': 'c1' }, outil = 'lien_televersement') => {
     const res = await fetch(`http://127.0.0.1:${PORT}/mcp`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-attache-secret': BRIDGE, ...headers },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: 'lien_televersement', arguments: args } }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 50, method: 'tools/call', params: { name: outil, arguments: args } }),
     })
     const { result } = await res.json()
     return { err: Boolean(result.isError), ...JSON.parse(result.content[0].text) }
@@ -186,6 +186,30 @@ try {
   attendu('instruction : PDF déposé en DML/', depotInstru.body.chemin === 'DML/RD.pdf' && depotInstru.body.dossier === 'JIRS AC 26/01', JSON.stringify(depotInstru.body))
   attendu('dossier inconnu : pas de lien', (await lienPour({ numero: 'NOPE', module: 'instruction' })).err)
   attendu('sans origine publique : erreur explicite', (await lienPour({ numero: '85103/843/2026', module: 'instruction' }, {})).err)
+
+  // ── téléchargement de l'original : octets identiques, lien distinct du téléversement
+  const lienPiece = async (args, headers) => lienPour(args, headers, 'telecharger_piece')
+  const telechargement = (jeton, method = 'POST') => fetch(`http://127.0.0.1:${PORT}/telechargement?jeton=${jeton}`, { method, headers: { 'x-attache-secret': BRIDGE } })
+  const orig = await lienPiece({ numero: '2026/000123 - RESEAU TEST', fichier: 'PV_synthese.pdf' })
+  attendu('lien de téléchargement rendu', !orig.err && orig.url?.startsWith('https://siral.test/api/mcp/telechargement/') && orig.chemin === 'PV/PV_synthese.pdf' && orig.taille === pdf.length, JSON.stringify(orig).slice(0, 200))
+  attendu('sha256 de l\'original rendu', orig.sha256 === crypto.createHash('sha256').update(pdf).digest('hex'))
+  const jetonOrig = orig.url.split('/').pop()
+  const verifOrig = await (await telechargement(jetonOrig, 'GET')).json()
+  attendu('téléchargement : connexion d\'origine rendue', verifOrig.user === 'admin' && verifOrig.clientId === 'c1')
+  const recu = await telechargement(jetonOrig)
+  attendu('original identique octet pour octet', recu.status === 200 && Buffer.from(await recu.arrayBuffer()).equals(pdf))
+  attendu('nom du fichier transmis', (recu.headers.get('content-disposition') || '').includes('PV_synthese.pdf'))
+  await (await telechargement(jetonOrig)).arrayBuffer()
+  await (await telechargement(jetonOrig)).arrayBuffer()
+  attendu('lien épuisé après 3 téléchargements → 404', (await telechargement(jetonOrig)).status === 404)
+  attendu('un lien de téléversement ne permet pas de lire', (await telechargement(jetonEnq)).status === 404)
+  attendu('un lien de téléchargement ne permet pas de déposer', (await televersement((await lienPiece({ numero: '2026/000123', fichier: 'PV_synthese.pdf' })).url.split('/').pop(), 'a.pdf', pdf)).status === 404)
+  const homonymes = await lienPiece({ numero: '2026/000123 - RESEAU TEST', fichier: 'PV synthèse.pdf' })
+  attendu('homonymes : chemins listés, aucun choix silencieux', homonymes.err && homonymes.erreur.includes('PV/PV_synthese.pdf') && homonymes.erreur.includes('PV/PV_synthese_1.pdf'), homonymes.erreur)
+  attendu('instruction : retrouvée par n° de parquet', (await lienPiece({ numero: '85103/843/2026', fichier: 'rd.pdf' })).chemin === 'DML/RD.pdf')
+  attendu('pièce inconnue : erreur explicite', (await lienPiece({ numero: '85103/843/2026', fichier: 'absent.pdf' })).erreur?.includes('introuvable'))
+  attendu('dossier inconnu : erreur explicite', (await lienPiece({ numero: 'NOPE', fichier: 'RD.pdf' })).err)
+  attendu('téléchargement sans origine publique : erreur explicite', (await lienPiece({ numero: '85103/843/2026', fichier: 'RD.pdf' }, {})).err)
 
   // ── outil inconnu : erreur JSON-RPC propre
   const inconnu = await mcp({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'sous_agents', arguments: { taches: [] } } })

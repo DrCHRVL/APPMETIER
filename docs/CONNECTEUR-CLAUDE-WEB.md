@@ -125,6 +125,21 @@ de code, sans recopier le contenu dans la conversation.
 > domaines autorisés. Sans cela, l'environnement de Claude ne peut pas joindre
 > SIRAL et l'envoi est refusé.
 
+## Récupérer l'original d'une pièce
+
+« Donne-moi le PDF signé des réquisitions du dossier 2026/000123 » →
+`telecharger_piece` (`numero`, `fichier` : nom du fichier ou chemin). Le
+connecteur rend un lien temporaire ; Claude y récupère le fichier avec `curl`,
+octet pour octet, et en contrôle la taille et l'empreinte. Même réglage réseau
+côté claude.ai que pour le téléversement.
+
+- **Homonymes** : jamais de choix silencieux, l'outil liste les chemins.
+- **Le lien** : valable 10 minutes et 3 téléchargements, pour une seule pièce.
+  Il meurt avec la connexion qui l'a créé et au redémarrage du service. Chaque
+  téléchargement est audité.
+- **Limite** : les pièces du « Dossier complet » d'une instruction sont versées
+  en texte ; SIRAL n'en a pas le PDF d'origine.
+
 ## Résultats d'audience dictés
 
 `enregistrer_audience` écrit ce que la fenêtre « Archiver l'enquête » puis
@@ -325,7 +340,8 @@ de l'app consomme exactement les mêmes fonctions : si une règle évolue, elle
 - Endpoints : `/api/mcp/oauth/register` (enregistrement dynamique),
   `/api/mcp/oauth/authorize` (session admin + consentement),
   `/api/mcp/oauth/token` (échange + refresh),
-  `/api/mcp/televersement/<jeton>` (dépôt d'un fichier, `multipart/form-data`).
+  `/api/mcp/televersement/<jeton>` (dépôt d'un fichier, `multipart/form-data`),
+  `/api/mcp/telechargement/<jeton>` (original d'une pièce, `GET`).
 - État côté serveur : `mcp-connecteur.json` dans l'espace du TJ confié —
   clients, codes et jetons **hashés**, journal borné. Aucune donnée
   d'enquête n'y transite.

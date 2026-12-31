@@ -55,7 +55,7 @@ export async function POST(req: Request) {
     const res = await attacheFetch('/mcp', {
       method: 'POST',
       body: message,
-      // pour lien_televersement : l'adresse publique et la connexion à revérifier au dépôt
+      // pour lien_televersement et telecharger_piece : l'adresse publique et la connexion à revérifier à l'usage du lien
       headers: {
         'x-siral-origine': rpFromRequest(req).origin,
         'x-siral-compte': encodeURIComponent(principal.user),
