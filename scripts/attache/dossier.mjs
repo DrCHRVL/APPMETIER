@@ -731,8 +731,15 @@ export async function texteDocumentIntegral(keys, key, cheminRelatif, { integral
   }
   const plain = decryptDocBlob(keys.global, blob)
   if (!plain) return { ok: false, error: 'Déchiffrement impossible (format inattendu)' }
-  if (/\.(txt|html?|md|csv|json|eml)$/.test(lower)) {
+  // Seul le HTML est débalisé. Un texte brut est servi TEL QUEL : y retirer
+  // « <…> » effaçait tout ce qui sépare un « < » du « > » suivant — des pages
+  // entières dans un PV océrisé ou un fichier global (adresses de courriel,
+  // chevrons de l'OCR).
+  if (/\.html?$/.test(lower)) {
     return { ok: true, texte: stripHtml(plain.toString('utf8')), extra: {} }
+  }
+  if (/\.(txt|md|csv|json|eml)$/.test(lower)) {
+    return { ok: true, texte: plain.toString('utf8').trim(), extra: {} }
   }
   if (isOfficeExt(lower) || isSpreadsheetExt(lower)) {
     // ODT/DOCX/RTF et classeurs Excel/ODS versés par mail (pas de copie

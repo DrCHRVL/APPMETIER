@@ -45,16 +45,22 @@ export interface DossierExNihiloDocument {
   id: string;
   /** Nom du fichier d'origine. */
   nom: string;
-  /** Contenu converti en markdown (plafonné, cf. DOSSIER_EXN_DOC_MAX_CHARS). */
+  /** Contenu converti en markdown, INTÉGRAL (jamais coupé au versement). */
   texte: string;
   addedAt: number;
 }
 
-/** Plafond de caractères PAR document joint (aligné sur fileToMarkdown). */
-export const DOSSIER_EXN_DOC_MAX_CHARS = 400_000;
-/** Plafond CUMULÉ par dossier — le fichier d'overlay est synchronisé entre
- *  postes en un bloc : on borne pour ne pas alourdir chaque sync. */
-export const DOSSIER_EXN_DOCS_TOTAL_MAX_CHARS = 1_000_000;
+/** Borne de l'ENSEMBLE des documents de la carte (tous dossiers confondus).
+ *  Aucun plafond par document ni par dossier : un document n'est jamais coupé.
+ *  Seule limite, le coffre : l'overlay est enregistré d'un bloc et le serveur
+ *  refuse un coffre de plus de 80 Mo — au-delà de cette borne, le document est
+ *  REFUSÉ en entier (jamais tronqué) plutôt que de bloquer toute la carte. */
+export const CARTE_DOCS_TOTAL_MAX_CHARS = 30_000_000;
+
+/** Document coupé par l'ancien plafond de versement (400 000 caractères) :
+ *  le reste n'a jamais été enregistré — à reverser depuis l'original. */
+export const documentTronque = (texte: string): boolean =>
+  (texte || '').includes('…[conversion tronquée');
 
 export interface DossierExNihilo {
   /** Identifiant interne unique (préfixé pour ne pas collisionner avec les vrais dossiers) */
