@@ -20,6 +20,7 @@ import { loadMasterKey } from './attache/crypto.mjs'
 import { loadKeyring, grantKeyring, revokeKeyring, keyringStatus, allowedScopes } from './attache/keyring.mjs'
 import { handleConnectorMessage } from './attache-mcp.mjs'
 import { lireLien, televerser } from './attache/televersement.mjs'
+import { lireLienTelechargement, telecharger } from './attache/telechargement.mjs'
 import { attacheTj, docServerKey, attacheContentieux, readState, writeState, fixSharedPermissions, writeCollectionEnvelopeRaw, deleteCollectionEnvelopeRaw, writeSingleEnvelopeRaw } from './attache/store.mjs'
 import { audit } from './attache/journal.mjs'
 import { inNightWindow } from './attache/ordonnancement.mjs'
@@ -907,6 +908,29 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, out)
       } catch (e) {
         await audit(keys, 'outil_erreur', { outil: 'televersement', contexte: 'connecteur', erreur: String(e?.message || e) }).catch(() => {})
+        return json(res, 400, { error: String(e?.message || e) })
+      }
+    }
+
+    // Lien de téléchargement du connecteur (outil telecharger_piece) : GET =
+    // l'app vérifie le lien et sa connexion, POST = les octets de l'original.
+    if (url.pathname === '/telechargement') {
+      const lien = lireLienTelechargement(url.searchParams.get('jeton'))
+      if (!lien) return json(res, 404, { error: 'Lien inconnu, expiré ou épuisé' })
+      if (req.method === 'GET') return json(res, 200, { user: lien.user, clientId: lien.clientId })
+      const keys = loadKeyring()
+      if (!keys) return json(res, 403, { error: 'Trousseau non remis ou révoqué' })
+      try {
+        const { octets, nom } = telecharger(keys, lien)
+        await audit(keys, 'outil', { outil: 'telechargement', contexte: 'connecteur', args: JSON.stringify({ numero: lien.dossier, chemin: lien.rel, taille: octets.length }) })
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-length': octets.length,
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(nom).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`,
+        })
+        return res.end(octets)
+      } catch (e) {
+        await audit(keys, 'outil_erreur', { outil: 'telechargement', contexte: 'connecteur', erreur: String(e?.message || e) }).catch(() => {})
         return json(res, 400, { error: String(e?.message || e) })
       }
     }

@@ -26,7 +26,7 @@ const normNum = (v) => String(v ?? '').trim().replace(/\s+/g, '')
  * à défaut de parquet). Même périmètre que le reste du module instruction :
  * coffres du magistrat et de son groupe, fusionnés par id, suppressions appliquées.
  */
-function numeroDocsInstruction(keys, numero) {
+export function numeroDocsInstruction(keys, numero) {
   const w = normNum(numero)
   const trouves = new Map()
   for (const d of allInstructionDossiers(keys)) {
@@ -38,7 +38,7 @@ function numeroDocsInstruction(keys, numero) {
 }
 
 /** Même assainissement du nom que le client web (encodeDocSegment). */
-function nomSur(nom) {
+export function nomSur(nom) {
   return String(nom).normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9._ -]/g, '_').replace(/ +/g, '_').slice(0, 120)
 }
 

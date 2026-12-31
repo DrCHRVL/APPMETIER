@@ -43,6 +43,7 @@ import { listInstructionDossiers, instructionDossierMarkdown } from './attache/i
 import { modifierDossierInstruction, elementInstruction, misEnExamenInstruction, COLLECTIONS_INSTRUCTION } from './attache/instruEcriture.mjs'
 import { joindreDocumentInstruction, joindreDocumentEnquete, ZONES_ENQUETE } from './attache/instruPieces.mjs'
 import { creerLienTeleversement } from './attache/televersement.mjs'
+import { creerLienTelechargement } from './attache/telechargement.mjs'
 import { enregistrerAudience, enregistrerAudienceInstruction, resultatAudienceMarkdown, ISSUES_AUDIENCE, DECISIONS_AUDIENCE } from './attache/audience.mjs'
 import { listerEntraide, lireEntraide, statsEntraide, referentielEntraide, creerEntraide, importerEntraide, modifierEntraide, completerEntraide, evenementEntraide, autoriteEntraide, EVENEMENTS_ENTRAIDE } from './attache/entraide.mjs'
 import { addProposition, listPropositions, modifierProposition, retirerProposition } from './attache/propositions.mjs'
@@ -166,6 +167,20 @@ const TOOLS = [
       required: ['numero', 'chemin'],
     },
     handler: async (a) => readDocumentText(keys, a.numero, a.chemin, { offset: a.offset, limite: a.limite, integrale: Boolean(a.integrale) }),
+  },
+  {
+    name: 'telecharger_piece',
+    description: 'FICHIER ORIGINAL d\'une pièce versée (enquête OU instruction), octet pour octet — PDF SIGNÉ compris, signature intacte ; Word, tableur, image… lire_document n\'en rend que le texte : c\'est ICI qu\'on récupère le fichier lui-même (le remettre au magistrat, le joindre, voir sa mise en page). Rend un lien temporaire (10 min, 3 téléchargements), la commande curl à lancer depuis ton environnement d\'exécution de code, la taille et l\'empreinte sha256 à vérifier : le contenu ne passe pas par la conversation. `fichier` = nom du fichier ou chemin exact (dossier_arborescence) ; si plusieurs pièces portent ce nom, l\'erreur liste leurs chemins. Ne communique le lien à personne.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        numero: { type: 'string', description: 'N° de l\'enquête, ou n° d\'instruction / de parquet du dossier d\'instruction' },
+        fichier: { type: 'string', description: 'Nom du fichier (ex. « Requisitions_DML.pdf ») ou chemin exact (ex. « DML/Requisitions_DML.pdf »)' },
+      },
+      required: ['numero', 'fichier'],
+    },
+    handler: async (a, { connexion }) => creerLienTelechargement(keys, a, connexion),
+    connecteurSeul: true,
   },
   {
     name: 'dossier_arborescence',
@@ -2066,6 +2081,7 @@ const INSTRUCTIONS_CONNECTEUR = [
   'Écritures (actes, CR, à-faire, NATINF, dossiers…) : réservées aux instructions explicites du magistrat — en cas de doute, demande-lui dans la conversation avant d\'écrire. Chaque écriture est versionnée (réversible) et journalisée dans son audit ; les données partagées sont signées de son nom, jamais « IA ».',
   'Un acte rédigé ici se LIVRE ICI, dans la conversation (texte complet prêt à signer, ou fichier Word si le magistrat le demande) — il n\'est PAS rangé dans SIRAL, sauf si le magistrat demande expressément de l\'y déposer (voir TÉLÉVERSER), et il n\'y a AUCUN acte à valider dans SIRAL : ne l\'annonce jamais (« valider l\'acte dans SIRAL » est faux). Les analyses et synthèses restent elles aussi dans la conversation. Si le magistrat veut que la mesure (écoute, géolocalisation, prolongation) figure à l\'échéancier : enregistrer_acte / acter_prolongation, sur son instruction explicite.',
   'TÉLÉVERSER DES FICHIERS (PDF, Word, ODT) dans un dossier d\'enquête ou d\'instruction, sur demande du magistrat : lien_televersement, puis la commande curl rendue, une fois par fichier. Ne réponds jamais que tu ne peux pas téléverser sans l\'avoir essayé.',
+  'RÉCUPÉRER LE FICHIER ORIGINAL d\'une pièce (PDF signé, Word…) : telecharger_piece (numéro du dossier, nom du fichier), puis la commande curl rendue. Pour en lire seulement le texte : lire_document.',
 ].join('\n')
 
 /**
