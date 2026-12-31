@@ -155,6 +155,17 @@ export function resolveAutreActeTypeKey(input) {
   return null
 }
 
+/** Règle du magistrat, reprise telle quelle par les outils qui écrivent un acte. */
+export const REGLE_DESCRIPTION_ACTE = 'UNIQUEMENT la cible, en quelques mots : qui, quel lieu ou quel objet (ex. « Box n° 15 loué par Mattheo DURAND »). VIDE si la cible, l\'objet ou le titre le dit déjà. JAMAIS : requête ou autorisation et leurs dates, qui a rédigé, n° de TSE ou de pièce, articles, durée, statut, réserves ou points à compléter — cela se dit dans la conversation.'
+
+const PROCEDURE_DANS_DESCRIPTION = /requ[êe]te|autoris(?:ation|ée?s?\b)|ordonnance|r[ée]dig[ée]e|en attente|[àa] signer|\b(?:TSE|JLD|CPP|PV)\b|\bpi[èe]ce n?[°\s]*\d|\bart(?:icle)?s?\.? ?\d|\b(?:706|230)-\d/i
+
+/** Refuse une description d'acte qui raconte la procédure au lieu de désigner la cible. */
+export function verifierDescriptionActe(description) {
+  const trouve = String(description || '').match(PROCEDURE_DANS_DESCRIPTION)
+  if (trouve) throw new Error(`Description d'acte refusée (« ${trouve[0]} ») — ${REGLE_DESCRIPTION_ACTE}`)
+}
+
 /** Unité de durée valide ('jours' par défaut, comme l'app). */
 export const uniteDuree = (u, defaut = 'jours') => (['jours', 'mois', 'heures'].includes(u) ? u : defaut)
 

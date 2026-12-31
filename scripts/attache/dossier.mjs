@@ -19,7 +19,7 @@ import {
 import { encryptJson, decryptJson, decryptDocBlob } from './crypto.mjs'
 import { coffreTags } from './coffresGlobaux.mjs'
 import { normNumero, numerosProches } from './numero.mjs'
-import { AUTRE_ACTE_TYPES, ajouterDuree, uniteDuree, resolveAutreActeTypeKey, deriveAutreActeFields } from './acteTypes.mjs'
+import { AUTRE_ACTE_TYPES, ajouterDuree, uniteDuree, resolveAutreActeTypeKey, deriveAutreActeFields, verifierDescriptionActe } from './acteTypes.mjs'
 import { natinfEntry, natinfLabel } from './natinf.mjs'
 import { docCacheBasename } from '../../lib/documents/docCacheCore.mjs'
 import { extractPdfText } from './ocr.mjs'
@@ -1079,6 +1079,7 @@ export async function ajouterDocumentEnquete(keys, numero, doc) {
 
 /** Enregistre un nouvel acte. kind : ecoute | geolocalisation | autre. */
 export async function enregistrerActe(keys, { numero, kind, dateDebut, duree, dureeUnit, cible, objet, type, description, statut, datePose }) {
+  verifierDescriptionActe(description)
   return mutate(keys, numero, (e) => {
     // Un acte est retrouvé PAR SON ID (modifierActe, acterProlongation) : deux
     // créations dans la même milliseconde ne doivent pas partager le leur.
@@ -1906,6 +1907,7 @@ export async function terminerTodo(keys, { numero, todoId, texte, rouvrir }) {
 export async function modifierActe(keys, { numero, acteId, operation, date, cible, objet, description, type, dateDebut, duree, dureeUnit }) {
   const ops = ['autorisation_accordee', 'refus_jld', 'pose', 'pose_avortee', 'terminer', 'champs']
   if (!ops.includes(operation)) throw new Error(`operation attendue : ${ops.join(' | ')}`)
+  verifierDescriptionActe(description)
   const jour = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : new Date().toISOString().slice(0, 10))
   return mutate(keys, numero, (e) => {
     const found = collectionOf(e, acteId)

@@ -392,7 +392,6 @@ async function analyserActes(keys, e, docKey, rels) {
       const cle = ecoute ? chiffres(cible) : squash(a.objetDescription || cible)
       if (!cle || (ecoute ? lignesConnues : objetsConnus).has(cle)) { ignores++; continue }
       ;(ecoute ? lignesConnues : objetsConnus).add(cle)
-      const description = [a.titulaire ? `Titulaire : ${a.titulaire}` : '', a.utilisateur ? `Utilisateur : ${a.utilisateur}` : '', a.motif || ''].filter(Boolean).join(' — ')
       await addProposition(keys, {
         numero: e.numero, type: 'acte', source: `${a.fileName} (analyse au versement)`,
         payload: {
@@ -400,7 +399,7 @@ async function analyserActes(keys, e, docKey, rels) {
           ...(ecoute ? { cible } : { objet: a.objetDescription || cible }),
           dateDebut: requete ? '' : (a.dateAutorisation || ''),
           duree: Number(a.duree) || undefined, dureeUnit: a.dureeUnit === 'mois' ? 'mois' : 'jours',
-          description,
+          description: a.utilisateur || a.titulaire || '',
           statut: requete ? 'autorisation_pending' : 'en_cours',
         },
       })
