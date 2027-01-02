@@ -114,31 +114,19 @@ export const GeolocSection = React.memo(({ enquete, onUpdate, isEditing }: Geolo
     const updatedGeolocs = enquete.geolocalisations.map(geoloc => {
       if (geoloc.id !== editingGeolocId) return geoloc;
 
-      const hasProlongations = geoloc.prolongationsHistory && geoloc.prolongationsHistory.length > 0;
-      const updated: GeolocData = {
+      // La fenêtre ne connaît que 8 ou 15 jours : une autre durée enregistrée
+      // (1 mois…) s'y affiche « 15 » par défaut, on ne la raccourcit pas pour autant.
+      const horsFenetre = !!geoloc.duree && (geoloc.dureeUnit === 'mois' || !['8', '15'].includes(String(geoloc.duree)));
+      const datesRetenues = horsFenetre && dates.duree === '15'
+        ? { ...dates, duree: geoloc.duree, dureeUnit: geoloc.dureeUnit }
+        : dates;
+
+      return {
         ...geoloc,
-        dateDebut: dates.dateDebut || geoloc.dateDebut,
-        datePose: dates.datePose,
+        ...ActeUtils.appliquerEdition(geoloc, datesRetenues),
         objet: geolocData.objet || geoloc.objet,
-        description: geolocData.description !== undefined ? geolocData.description : geoloc.description,
-        statut: dates.updatedStatut || geoloc.statut
+        description: geolocData.description !== undefined ? geolocData.description : geoloc.description
       };
-
-      // Ne pas écraser duree/dateFin si des prolongations existent déjà
-      if (!hasProlongations) {
-        updated.duree = dates.duree || geoloc.duree;
-        updated.dureeUnit = dates.dureeUnit || geoloc.dureeUnit;
-        updated.dateFin = dates.dateFin || geoloc.dateFin;
-      }
-
-      // Date de pose supprimée → retour « en attente de pose » : la dateFin
-      // calculée depuis l'ancienne pose n'a plus de sens (le délai ne court
-      // qu'à compter de la pose) et déclencherait à tort les alertes d'échéance.
-      if (isActeEnAttenteDePose(updated.statut)) {
-        updated.dateFin = '';
-      }
-
-      return updated;
     });
 
     onUpdate(enquete.id, { geolocalisations: updatedGeolocs });

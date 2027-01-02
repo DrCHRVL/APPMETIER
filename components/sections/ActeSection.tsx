@@ -121,46 +121,11 @@ export const ActeSection = React.memo(({ enquete, onUpdate, isEditing }: ActeSec
     const updatedActes = enquete.actes.map(acte => {
       if (acte.id !== editingActeId) return acte;
 
-      const newDateDebut = dates.dateDebut || acte.dateDebut;
-      const newDatePose = dates.datePose;
-      const newStatut = dates.updatedStatut || acte.statut;
-
-      const hasProlongations = acte.prolongationsHistory && acte.prolongationsHistory.length > 0;
-
-      // Si des prolongations existent, recalculer dateFin via replayDateFin
-      let newDateFin = dates.dateFin || acte.dateFin;
-      let newDuree = acte.duree;
-      if (hasProlongations) {
-        const ref = newDatePose || newDateDebut;
-        const dureeInitiale = acte.prolongationsHistory![0]?.dureeInitiale || acte.duree;
-        if (ref) {
-          newDateFin = ActeUtils.replayDateFin(
-            ref,
-            dureeInitiale,
-            acte.dureeUnit || 'jours',
-            acte.prolongationsHistory!.map(e => ({ dureeAjoutee: e.dureeAjoutee, dureeUnit: e.dureeUnit }))
-          );
-        }
-      } else {
-        newDuree = dates.duree || acte.duree;
-      }
-
-      // Date de pose supprimée → retour « en attente de pose » : la dateFin
-      // calculée depuis l'ancienne pose n'a plus de sens (le délai ne court
-      // qu'à compter de la pose) et déclencherait à tort les alertes d'échéance.
-      if (isActeEnAttenteDePose(newStatut)) {
-        newDateFin = '';
-      }
-
       return {
         ...acte,
-        dateDebut: newDateDebut,
-        dateFin: newDateFin,
-        datePose: newDatePose,
-        duree: newDuree,
+        ...ActeUtils.appliquerEdition(acte, dates),
         type: acteData.type || acte.type,
-        description: acteData.description !== undefined ? acteData.description : acte.description,
-        statut: newStatut
+        description: acteData.description !== undefined ? acteData.description : acte.description
       };
     });
 

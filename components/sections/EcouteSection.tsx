@@ -121,32 +121,14 @@ export const EcouteSection = React.memo(({ enquete, onUpdate, isEditing }: Ecout
     const updatedEcoutes = enquete.ecoutes.map(ecoute => {
       if (ecoute.id !== editingEcouteId) return ecoute;
 
-      const hasProlongations = ecoute.prolongationsHistory && ecoute.prolongationsHistory.length > 0;
-      const updated: EcouteData = {
+      return {
         ...ecoute,
-        dateDebut: dates.dateDebut || ecoute.dateDebut,
-        datePose: dates.datePose,
+        // La fenêtre propose toujours « 1 mois » : la durée déjà enregistrée prime.
+        ...ActeUtils.appliquerEdition(ecoute, ecoute.duree ? { ...dates, duree: ecoute.duree, dureeUnit: ecoute.dureeUnit } : dates),
         numero: ecouteData.numero || ecoute.numero,
         cible: ecouteData.cible !== undefined ? ecouteData.cible : ecoute.cible,
-        description: ecouteData.description !== undefined ? ecouteData.description : ecoute.description,
-        statut: dates.updatedStatut || ecoute.statut
+        description: ecouteData.description !== undefined ? ecouteData.description : ecoute.description
       };
-
-      // Ne pas écraser duree/dateFin si des prolongations existent déjà
-      if (!hasProlongations) {
-        updated.duree = dates.duree || ecoute.duree;
-        updated.dureeUnit = dates.dureeUnit || ecoute.dureeUnit;
-        updated.dateFin = dates.dateFin || ecoute.dateFin;
-      }
-
-      // Date de pose supprimée → retour « en attente de pose » : la dateFin
-      // calculée depuis l'ancienne pose n'a plus de sens (le délai ne court
-      // qu'à compter de la pose) et déclencherait à tort les alertes d'échéance.
-      if (isActeEnAttenteDePose(updated.statut)) {
-        updated.dateFin = '';
-      }
-
-      return updated;
     });
 
     onUpdate(enquete.id, { ecoutes: updatedEcoutes });
