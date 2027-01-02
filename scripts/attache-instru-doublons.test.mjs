@@ -73,5 +73,30 @@ check(st.nbDetenus === 2, `2 détenus (obtenu ${st.nbDetenus})`)
 const liste = listInstructionDossiers(keys)
 check(liste.length === 2, `instru_lister rend 2 lignes (obtenu ${liste.length})`)
 
+// ── Écritures : même vue que les lectures ──
+const { modifierDossierInstruction } = await import(`${REPO}/scripts/attache/instruEcriture.mjs`)
+const { decryptJson } = await import(`${REPO}/scripts/attache/crypto.mjs`)
+const lire = (name) => decryptJson(keyGlobal, JSON.parse(fs.readFileSync(path.join(VAULTS, `${name}.json`), 'utf8')))
+const rejette = async (fn, motif) => { try { await fn(); return false } catch (e) { return motif.test(e.message) } }
+
+check(await rejette(() => modifierDossierInstruction(keys, { numero: 'C', magistratInstructeur: 'X' }), /supprimé/),
+  'écriture sur un dossier supprimé refusée (pas de résurrection via la copie restée chez la collègue)')
+check(lire('instructions-jade').dossiers.find((d) => d.id === 3).dateMiseAJour === C_supprime.dateMiseAJour,
+  'la copie supprimée n\'a pas été re-datée')
+
+// Dossier renuméroté : la copie de la collègue garde l'ancien numéro.
+const E_ancien = { ...base, id: 5, numeroInstruction: 'E-ANCIEN', numeroParquet: 'P-E', dateMiseAJour: '2025-01-01T00:00:00Z', cotesTomes: 1, misEnExamen: [] }
+const E_recent = { ...E_ancien, numeroInstruction: 'E-NOUVEAU', dateMiseAJour: '2026-07-01T00:00:00Z', cotesTomes: 2 }
+const ajouter = (name, d) => { const p = lire(name); p.dossiers.push(d); ecrire(name, p) }
+ajouter('instructions-audran', E_recent)
+ajouter('instructions-jade', E_ancien)
+check(await rejette(() => modifierDossierInstruction(keys, { numero: 'E-ANCIEN', magistratInstructeur: 'X' }), /introuvable/),
+  'l\'ancien numéro d\'un dossier renuméroté ne vise plus la copie périmée')
+await modifierDossierInstruction(keys, { numero: 'E-NOUVEAU', magistratInstructeur: 'M. JUGE' })
+const eA = lire('instructions-audran').dossiers.find((d) => d.id === 5)
+const eJ = lire('instructions-jade').dossiers.find((d) => d.id === 5)
+check(eA.magistratInstructeur === 'M. JUGE' && eA.cotesTomes === 2, 'écriture appliquée sur la copie la plus récente')
+check(eJ.numeroInstruction === 'E-NOUVEAU' && eJ.magistratInstructeur === 'M. JUGE', 'la copie périmée (trouvée par id) est remplacée par la version à jour')
+
 if (fails) { console.error(`\n${fails} échec(s)`); process.exit(1) }
 console.log('\nTous les contrôles passent.')

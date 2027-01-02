@@ -46,7 +46,7 @@ import {
   communautesLouvain,
   plusCourtsChemins,
 } from '../../lib/carto/grapheCore.mjs'
-import { sameMecPerson } from '../../lib/recoupements/nomsCore.mjs'
+import { sameMecPerson } from '../../lib/noms/nomsCore.mjs'
 
 // ── Configuration partagée du score ──────────────────────────────────────
 // La même que l'écran Paramètres > Module Cartographie : le coffre

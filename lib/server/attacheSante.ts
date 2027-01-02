@@ -81,7 +81,7 @@ export function verdictAttache(faits: FaitsAttache): SanteAttache {
     return {
       ...base,
       etat: 'absent',
-      resume: 'L’attaché n’est pas installé sur ce serveur. Les recoupements entre dossiers ne sont donc pas calculés, et le texte des pièces est extrait par chaque navigateur (sans océrisation des pièces scannées).',
+      resume: 'L’attaché n’est pas installé sur ce serveur. Le registre inter-dossiers (téléphones, plaques, IBAN, personnes extraits des pièces) n’est donc pas tenu, et le texte des pièces est extrait par chaque navigateur (sans océrisation des pièces scannées).',
       remede: 'Renseigner SIRAL_ATTACHE_URL dans le fichier .env du serveur, puis relancer — voir docs/ATTACHE.md.',
     }
   }
@@ -105,7 +105,7 @@ export function verdictAttache(faits: FaitsAttache): SanteAttache {
     return {
       ...base,
       etat: 'aveugle',
-      resume: 'L’attaché tourne, et ne voit rien : les clés ne lui ont pas été remises, ou elles ont été révoquées. Aucun recoupement ne sera calculé tant que ce sera le cas.',
+      resume: 'L’attaché tourne, et ne voit rien : les clés ne lui ont pas été remises, ou elles ont été révoquées. Ni le registre inter-dossiers ni le connecteur ne verront le moindre dossier tant que ce sera le cas.',
       remede: 'Remettre les clés depuis ce panneau, navigateur déverrouillé.',
     }
   }
@@ -114,7 +114,7 @@ export function verdictAttache(faits: FaitsAttache): SanteAttache {
     return {
       ...base,
       etat: 'partiel',
-      resume: `L’attaché ne voit que ${remis.length} des ${attendus.length} contentieux qui lui sont confiés. Ce qui manque — ${liste} — n’entre dans AUCUN recoupement : un pont entre l’un d’eux et un autre dossier passerait inaperçu.`,
+      resume: `L’attaché ne voit que ${remis.length} des ${attendus.length} contentieux qui lui sont confiés. Ce qui manque — ${liste} — n’entre ni dans le registre inter-dossiers ni dans les réponses du connecteur : un pont entre l’un d’eux et un autre dossier passerait inaperçu.`,
       remede: 'Remettre les clés depuis ce panneau : les périmètres manquants seront joints.',
     }
   }

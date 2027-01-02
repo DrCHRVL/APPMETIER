@@ -254,7 +254,7 @@ export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesB
     if (!isGlobal) return null;
     const allResultats = audienceState?.resultats || {};
 
-    return enabledDefs.map(def => {
+    const lignes = enabledDefs.map(def => {
       const cEnquetes = enquetesByContentieux!.get(def.id) || [];
       const cEnqueteIds = new Set(cEnquetes.map(e => e.id));
 
@@ -276,7 +276,36 @@ export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesB
 
       return { def, total, relaxes };
     });
+
+    // Dossiers d'instruction sans contentieux (fiches antérieures au champ) ou
+    // d'un contentieux désactivé : comptés dans les cartes globales, ils
+    // doivent avoir leur ligne, sinon la somme des contentieux ne colle pas.
+    const idsActifs = new Set(enabledDefs.map(d => d.id as string));
+    const horsContentieux = resultatsInstruction((instructions || []).filter(d => !idsActifs.has(d.contentieuxId || '')));
+    if (horsContentieux.length) {
+      const hStats = getYearlyStats(
+        Object.fromEntries(horsContentieux.map((r: ResultatAudience) => [`instruction__hors__${r.enqueteId}`, r])),
+        [],
+        selectedYear,
+      );
+      lignes.push({
+        def: { id: '__instruction_hors_contentieux', label: 'Instruction (sans contentieux)', color: '#9ca3af' } as unknown as ContentieuxDefinition,
+        total: hStats?.nombreCondamnations || 0,
+        relaxes: hStats?.nombreRelaxes || 0,
+      });
+    }
+    return lignes;
   }, [isGlobal, enabledDefs, enquetesByContentieux, audienceState?.resultats, selectedYear, instructions]);
+
+  // Audiences sur renvoi de plusieurs jours : le rattachement à l'enquête
+  // d'origine (jugementsSurRenvoi) parcourt toutes les enquêtes par dossier —
+  // calculé une fois par année / jeu de données, pas à chaque rendu.
+  const audiencesLonguesAnnee = useMemo(
+    () => audiencesLongues(
+      jugementsSurRenvoi(instructions || [], enquetes, [], (r: ResultatAudience) => new Date(r.dateAudience).getFullYear() === selectedYear),
+    ),
+    [instructions, enquetes, selectedYear],
+  );
 
   if (!yearlyStats) {
     return (
@@ -434,9 +463,7 @@ export const AudienceStats = ({ enquetes, selectedYear, contentieuxId, enquetesB
                   )}
                   {(yearlyStats.nombreORTC || 0) > 0 && (() => {
                     const surRenvoi = peinesParAudience.find(p => p.type === 'ORTC')?.total || 0;
-                    const longues = audiencesLongues(
-                      jugementsSurRenvoi(instructions || [], enquetes, [], (r: ResultatAudience) => new Date(r.dateAudience).getFullYear() === selectedYear),
-                    );
+                    const longues = audiencesLonguesAnnee;
                     return (
                       <p className="text-xs text-gray-500 mt-1">
                         Dont {surRenvoi} sur renvoi après information ({yearlyStats.nombreORTC} dossier{yearlyStats.nombreORTC > 1 ? 's' : ''} d'instruction jugé{yearlyStats.nombreORTC > 1 ? 's' : ''})
