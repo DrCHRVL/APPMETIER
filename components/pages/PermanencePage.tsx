@@ -56,7 +56,7 @@ export const PermanencePage = () => {
     setShowDirectResultModal(false);
     showToast('Résultat enregistré avec succès', 'success');
   } catch (error) {
-    showToast('Erreur lors de l\'enregistrement', 'error');
+    throw error; // la fenêtre de saisie l'affiche et reste ouverte
   }
 };
 

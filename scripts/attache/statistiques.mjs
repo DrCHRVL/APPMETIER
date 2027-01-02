@@ -54,6 +54,7 @@ import { computeInstructionStats } from '../../lib/stats/instructionCore.mjs'
 import { coffreAudience, coffreTags, provenance } from './coffresGlobaux.mjs'
 import { migrateLegacyResultats } from '../../lib/audience/resultatsCles.mjs'
 import { infractionsDeEnquete, categorieDeInfraction, libelleNatinf } from './statsReferentiel.mjs'
+import { jourLocal } from './ordonnancement.mjs'
 
 // ── Dates ──
 
@@ -300,7 +301,7 @@ function statsAudience(resultats, enquetes, du, au, coreFourni) {
 
 /** Valide et normalise la période. Défaut : du 1er janvier de l'année en cours à aujourd'hui. */
 export function periodeNormalisee(du, au) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = jourLocal()
   const d = isoDay(du) || `${today.slice(0, 4)}-01-01`
   const a = isoDay(au) || today
   if (d > a) throw new Error(`Période invalide : du ${d} au ${a}`)

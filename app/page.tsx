@@ -716,7 +716,7 @@ function AppContent() {
         if (!cfg.enabled) return;
 
         const now = new Date();
-        const todayStr = now.toISOString().split('T')[0];
+        const todayStr = DateUtils.todayLocal();
 
         if (cfg.lastShownDate === todayStr) return;
 
@@ -1410,6 +1410,18 @@ function AppContent() {
     }, 5000);
   }, []);
 
+  // Ouvre un dossier d'un contentieux donné, en basculant d'abord dessus : les id
+  // d'enquête repartent de 1 par contentieux, éditer un dossier d'un contentieux
+  // non actif écrirait dans son homonyme numérique.
+  const openEnqueteDansContentieux = useCallback((enquete: Enquete, ctxId?: ContentieuxId | null) => {
+    if (!ctxId) { handleViewEnquete(enquete); return; }
+    if (ctxId !== activeContentieux) {
+      setActiveContentieux(ctxId);
+      setCurrentView(`enquetes_${ctxId}`);
+    }
+    openLiveEnqueteWhenReady(ctxId, enquete.numero, enquete);
+  }, [activeContentieux, handleViewEnquete, openLiveEnqueteWhenReady, setActiveContentieux, setCurrentView]);
+
   // Ouvre la fiche d'un dossier depuis son NUMÉRO.
   // Cherche dans tous les contentieux, puis dans les instructions.
   const handleOpenDossierByNumero = useCallback((numero: string) => {
@@ -1420,11 +1432,7 @@ function AppContent() {
       // plus vraisemblable — et non la première venue.
       const found = findEnqueteParNumero(list, numero);
       if (found) {
-        if (ctxId !== activeContentieux) {
-          setActiveContentieux(ctxId);
-          setCurrentView(`enquetes_${ctxId}`);
-        }
-        openLiveEnqueteWhenReady(ctxId, numero, found);
+        openEnqueteDansContentieux(found, ctxId);
         return;
       }
     }
@@ -1451,7 +1459,7 @@ function AppContent() {
         }
       })
       .catch(() => showToast(`Dossier « ${numero} » introuvable dans vos enquêtes`, 'info'));
-  }, [overboardData, activeContentieux, instructions, showToast, setActiveContentieux, setCurrentView, openLiveEnqueteWhenReady, setSelectedInstruction, setIsEditingInstruction]);
+  }, [overboardData, instructions, showToast, openEnqueteDansContentieux, setSelectedInstruction, setIsEditingInstruction]);
   const handleToggleSuivi = useCallback((enqueteId: number, type: 'JIRS' | 'PG') => {
     const enquete = enquetesLookupRef.current.find(e => e.id === enqueteId);
     if (!enquete) return;
@@ -1482,12 +1490,18 @@ function AppContent() {
   const handleValidateProlongationRequest = useCallback((enqueteId: number, acteId: number, type: 'acte' | 'ecoute' | 'geoloc') => {
     handleActeRequest(acteId, type, enqueteId, 'validation');
   }, [handleActeRequest]);
-  const handleValidateAutorisation = useCallback((enqueteId: number, acteId: number, type: 'acte' | 'ecoute' | 'geoloc') => {
+  const handleValidateAutorisation = useCallback((enqueteId: number, acteId: number, type: 'acte' | 'ecoute' | 'geoloc', date: string) => {
     const enquete = enquetesLookupRef.current.find(e => e.id === enqueteId);
     if (!enquete) return;
     const key = type === 'acte' ? 'actes' : type === 'ecoute' ? 'ecoutes' : 'geolocalisations';
     handleUpdateEnquete(enqueteId, {
-      [key]: enquete[key]?.map((a: any) => a.id === acteId ? { ...a, statut: 'en_cours' } : a)
+      // Même règle que les sections de la fiche : la mesure attend sa pose, sauf
+      // les actes sans durée propre (art. 76), « en cours » dès l'autorisation.
+      [key]: enquete[key]?.map((a: any) => a.id === acteId ? {
+        ...a,
+        dateDebut: date,
+        statut: type === 'acte' && AUTRE_ACTE_TYPES[a.type as AutreActeTypeKey]?.hasDuree === false ? 'en_cours' : 'pose_pending',
+      } : a)
     });
     showToast('Autorisation validée', 'success');
   }, [handleUpdateEnquete, showToast]);
@@ -1885,7 +1899,7 @@ return (
               globalTodos={globalTodos}
               onUpdateEnquete={handleUpdateEnqueteSynced}
               onGlobalTodosChange={handleGlobalTodosChange}
-              onOpenEnquete={handleViewEnquete}
+              onOpenEnquete={openEnqueteDansContentieux}
               onOpenInstruction={(d) => { setSelectedInstruction(d); setIsEditingInstruction(false); }}
               isJLD={isJLDUser}
             />
@@ -2114,12 +2128,7 @@ return (
                   if (dossier) setSelectedInstruction(dossier);
                   return;
                 }
-                if (contentieuxId && contentieuxId !== activeContentieux) {
-                  setActiveContentieux(contentieuxId);
-                  setCurrentView(`enquetes_${contentieuxId}`);
-                }
-                setSelectedEnquete(enquete);
-                setIsEditing(false);
+                openEnqueteDansContentieux(enquete, contentieuxId);
               }}
             />
           )}
@@ -2130,13 +2139,7 @@ return (
               enquetesByContentieux={overboardData}
               contentieuxDefs={contentieuxDefs}
               onEnqueteClick={(enquete, contentieuxId) => {
-                // Switcher vers le bon contentieux avant d'ouvrir le modal
-                if (contentieuxId && contentieuxId !== activeContentieux) {
-                  setActiveContentieux(contentieuxId);
-                  setCurrentView(`enquetes_${contentieuxId}`);
-                }
-                setSelectedEnquete(enquete);
-                setIsEditing(false);
+                openEnqueteDansContentieux(enquete, contentieuxId);
               }}
             />
           )}
@@ -2215,12 +2218,12 @@ return (
           knownPersons={knownPersons}
           enquetePreliminaireOptions={eligiblePrelimEnquetes}
           onOpenEnquetePreliminaire={(enqueteId, ctxId) => {
-            const scoped = ctxId ? overboardData.get(ctxId as ContentieuxId) : undefined;
-            const found = scoped?.find(e => e.id === enqueteId)
-              ?? Array.from(overboardData.values()).flat().find(e => e.id === enqueteId);
+            const candidats = Array.from(overboardData).flatMap(([ctx, list]) =>
+              list.filter(e => e.id === enqueteId).map(enquete => ({ ctx, enquete })));
+            const found = candidats.find(c => c.ctx === ctxId) ?? candidats[0];
             if (found) {
               setSelectedInstruction(null);
-              handleViewEnquete(found);
+              openEnqueteDansContentieux(found.enquete, found.ctx);
             } else {
               showToast('Enquête préliminaire introuvable (contentieux non chargé ?)', 'error');
             }
@@ -2247,12 +2250,18 @@ return (
         onSnoozeAlert={(alertId: number, daysOrDate: number | string) => {
           const isInstructionAlert = instructionAlerts.some(alert => alert.id === alertId);
           if (isInstructionAlert) {
-            handleSnoozeInstructionAlert(alertId);
+            handleSnoozeInstructionAlert(alertId, daysOrDate);
           } else {
             handleSnoozeAlert(alertId, daysOrDate);
           }
         }}
         onOpenEnquete={(enqueteId: number) => handleViewEnquete(enqueteId)}
+        onOpenInstruction={(instructionId: number) => {
+          const dossier = instructions.find(d => d.id === instructionId);
+          if (!dossier) return;
+          setSelectedInstruction(dossier);
+          setIsEditingInstruction(false);
+        }}
       />
 
       <ConfirmationDialog

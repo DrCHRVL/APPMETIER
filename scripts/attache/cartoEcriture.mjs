@@ -16,7 +16,7 @@
  */
 import crypto from 'node:crypto'
 import { loadContentieux } from './dossier.mjs'
-import { loadOverlay, saveOverlay, emptyOverlay, normalizeMecName, mecCanonId } from './carto.mjs'
+import { overlayAEcrire, saveOverlay, normalizeMecName, mecCanonId } from './carto.mjs'
 
 // Aucun plafond par document ni par dossier (un document n'est jamais coupé).
 // Seule borne : le total des documents de la carte — l'overlay est un coffre
@@ -31,7 +31,7 @@ const str = (v) => String(v ?? '').trim()
 const liste = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).map(str).filter(Boolean)
 
 function charger(keys) {
-  const ov = loadOverlay(keys) || emptyOverlay()
+  const ov = overlayAEcrire(keys)
   for (const k of ['pinnedMecIds', 'mecsExNihilo', 'dossiersExNihilo', 'liensRenseignement', 'clusterAnnotations', 'mecScoreBoosts', 'mecCamps', 'tagZones']) {
     ov[k] = ov[k] || []
   }

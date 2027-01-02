@@ -778,8 +778,8 @@ export const EcouteSection = React.memo(({ enquete, onUpdate, isEditing }: Ecout
           description: ecouteToDuplicate?.cible || '',
           duree: '15',
           needsJLDAuth: false,
-          dateDebut: ecouteToDuplicate?.dateDebut || new Date().toISOString().split('T')[0],
-          datePose: ecouteToDuplicate?.dateDebut || new Date().toISOString().split('T')[0]
+          dateDebut: ecouteToDuplicate?.dateDebut || DateUtils.todayLocal(),
+          datePose: ecouteToDuplicate?.dateDebut || DateUtils.todayLocal()
         }}
       />
 

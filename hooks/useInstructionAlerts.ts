@@ -419,9 +419,11 @@ export const useInstructionAlerts = (dossiers: DossierInstruction[]) => {
   );
 
   const handleSnoozeAlert = useCallback(
-    async (alertId: number, days = 7) => {
-      const snoozedUntil = new Date();
-      snoozedUntil.setDate(snoozedUntil.getDate() + days);
+    async (alertId: number, daysOrDate: number | string = 7) => {
+      // Nombre de jours, ou date choisie (« AAAA-MM-JJ ») — comme les alertes d'enquête.
+      const jours = Number(daysOrDate);
+      const snoozedUntil = isNaN(jours) ? new Date(daysOrDate) : new Date();
+      if (!isNaN(jours)) snoozedUntil.setDate(snoozedUntil.getDate() + jours);
       const next = allAlerts.map(a =>
         a.id === alertId
           ? {

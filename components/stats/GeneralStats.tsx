@@ -201,7 +201,7 @@ export const GeneralStats = ({ enquetes, selectedYear, contentieuxId, enquetesBy
       const cResultats = Object.fromEntries(
         Object.entries(allResultats).filter(([, r]) => {
           const ctx = r.contentieuxId || 'crimorg';
-          return ctx === def.id && cEnqueteIds.has(r.enqueteId);
+          return ctx === def.id && (r.isDirectResult === true || cEnqueteIds.has(r.enqueteId));
         })
       );
 

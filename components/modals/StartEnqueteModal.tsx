@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input';
 import { X } from 'lucide-react';
 import { useState, FormEvent } from 'react';
 import { useToast } from '@/contexts/ToastContext';
+import { DateUtils } from '@/utils/dateUtils';
 interface StartEnqueteModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -15,7 +16,7 @@ export const StartEnqueteModal = ({
   onClose,
   onConfirm
 }: StartEnqueteModalProps) => {
-  const [startDate, setStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [startDate, setStartDate] = useState(DateUtils.todayLocal());
   const { showToast } = useToast();
   const handleSubmit = (e: FormEvent) => {
   e.preventDefault();

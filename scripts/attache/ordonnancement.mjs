@@ -19,6 +19,13 @@ export const NIGHT_START = clampHeure(process.env.SIRAL_ATTACHE_NIGHT_START, 22)
 export const NIGHT_END = clampHeure(process.env.SIRAL_ATTACHE_NIGHT_END, 7)
 export const NIGHT_TZ = String(process.env.SIRAL_ATTACHE_TZ || 'Europe/Paris')
 
+/** Date du jour « AAAA-MM-JJ » POUR LE MAGISTRAT : toISOString rend la veille jusqu'à 1 h ou 2 h du matin. */
+export function jourLocal(now = new Date(), tz = NIGHT_TZ) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: tz }).format(now)
+  } catch { return now.toISOString().slice(0, 10) }
+}
+
 /** L'heure qu'il est POUR LE MAGISTRAT (fuseau déclaré), pas pour le conteneur. */
 export function heureLocale(now = new Date(), tz = NIGHT_TZ) {
   try {

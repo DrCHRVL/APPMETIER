@@ -28,6 +28,7 @@ import type {
   RegimeDetentionProvisoire,
   SaisineItem,
 } from '@/types/instructionTypes';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface Props {
   mex: MisEnExamen;
@@ -74,7 +75,7 @@ export const MesureSureteEditor = ({ mex, saisine = [], onChange, readOnly }: Pr
     if (next === m.type) return;
     if (m.type === 'detenu' && m.periodes?.length
       && !window.confirm(`Changer de mesure efface les ${m.periodes.length} période(s) de détention enregistrée(s). Continuer ?`)) return;
-    const today = new Date().toISOString().split('T')[0];
+    const today = DateUtils.todayLocal();
     switch (next) {
       case 'libre':
         onChange({ type: 'libre', depuis: today });

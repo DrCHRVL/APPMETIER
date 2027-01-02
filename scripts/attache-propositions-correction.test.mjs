@@ -113,6 +113,36 @@ attendu('retrait d\'une proposition retirée impossible', /déjà traitée/.test
 attendu('id inconnu rejeté', /inconnue/.test(await rejette(() => retirerProposition(keys, { id: 'zzz' })) || ''))
 attendu('champs manquants rejetés', /requis/.test(await rejette(() => modifierProposition(keys, { id: tranchee.id })) || ''))
 
+// ── 7. Acte proposé AVANT la règle sur les descriptions : toujours validable
+const fichierProps = path.join(DATA_DIR, 'attache', 'propositions.json')
+const ancien = {
+  id: 'acte-ancien', numero: '2026 - CLIO HF-684-FN', type: 'acte', statut: 'en_attente', titre: 'Écoute', source: 'test',
+  payload: { kind: 'ecoute', cible: '0600000001', duree: 1, dureeUnit: 'mois', dateDebut: '2026-12-01', description: 'Autorisation JLD du 01/12, pièce 12' },
+}
+fs.writeFileSync(fichierProps, JSON.stringify(encryptJson(keys.global, { propositions: [...tous(), ancien] })))
+const valide = await decideProposition(keys, { id: 'acte-ancien', action: 'valider', par: 'test' })
+attendu('proposition d\'acte antérieure à la règle validée', valide.statut === 'validee')
+attendu('nouveau dépôt du même genre refusé', /refusée/.test(await rejette(() => addProposition(keys, { numero: ancien.numero, type: 'acte', payload: { ...ancien.payload, cible: '0600000002' } })) || ''))
+
+// ── 8. Dépôts et décisions simultanés : rien ne se perd, rien ne s'applique deux fois
+const avant = tous().length
+const simultanes = await Promise.all([1, 2, 3, 4, 5].map((n) => addProposition(keys, { type: 'dossier_carto', payload: { label: `Simultané ${n}` } })))
+attendu('cinq dépôts simultanés conservés', tous().length === avant + 5, `obtenu ${tous().length - avant}`)
+const acte = await addProposition(keys, { numero: ancien.numero, type: 'acte', payload: { kind: 'geolocalisation', objet: 'Clio', duree: 8, dureeUnit: 'jours' } })
+const [un, deux, tiers] = await Promise.allSettled([
+  decideProposition(keys, { id: acte.id, action: 'valider', par: 'test' }),
+  decideProposition(keys, { id: acte.id, action: 'valider', par: 'test' }),
+  decideProposition(keys, { id: simultanes[0].id, action: 'refuser', par: 'test' }),
+])
+attendu('double validation : la seconde est refusée', un.status === 'fulfilled' && deux.status === 'rejected')
+attendu('décision voisine conservée', tiers.status === 'fulfilled' && tous().find((p) => p.id === simultanes[0].id)?.statut === 'refusee')
+const sauvegarde = fs.readFileSync(fichierProps)
+fs.writeFileSync(fichierProps, JSON.stringify(encryptJson(crypto.randomBytes(32), { propositions: [] })))
+const illisible = fs.readFileSync(fichierProps, 'utf8')
+await rejette(() => addProposition(keys, { type: 'dossier_carto', payload: { label: 'Sur fichier illisible' } }))
+attendu('fichier illisible jamais écrasé', fs.readFileSync(fichierProps, 'utf8') === illisible)
+fs.writeFileSync(fichierProps, sauvegarde)
+
 fs.rmSync(SCRATCH, { recursive: true, force: true })
 if (echecs.length) {
   console.error(`\n${echecs.length} test(s) en échec : ${echecs.join(' · ')}`)

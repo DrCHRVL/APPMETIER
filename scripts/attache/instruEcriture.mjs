@@ -17,6 +17,7 @@ import { attacheTj, writeVault, withFileLock } from './store.mjs'
 import { encryptJson } from './crypto.mjs'
 import { instructionVaultsDuGroupe } from './instru.mjs'
 import { natinfEntry } from './natinf.mjs'
+import { jourLocal } from './ordonnancement.mjs'
 
 function authorOf(keys) {
   return keys?.grantedBy || 'admin'
@@ -383,7 +384,7 @@ function appliquerMesure(mex, m) {
     // Même mesure : on la complète (date et lieu gardés). Nouvelle mesure sans
     // date : aujourd'hui, comme l'app.
     const cur = mex.mesureSurete?.type === type ? mex.mesureSurete : null
-    mex.mesureSurete = { ...cur, type, depuis: depuis || cur?.depuis || new Date().toISOString().slice(0, 10), ...(m.lieu && type === 'arse' ? { lieu: String(m.lieu) } : {}), ...(notes ? { notes } : {}) }
+    mex.mesureSurete = { ...cur, type, depuis: depuis || cur?.depuis || jourLocal(), ...(m.lieu && type === 'arse' ? { lieu: String(m.lieu) } : {}), ...(notes ? { notes } : {}) }
     return
   }
   if (type === 'detenu') {
@@ -435,7 +436,7 @@ export async function misEnExamenInstruction(keys, a) {
       }
       const mex = {
         id: newId(),
-        dateMiseEnExamen: new Date().toISOString().slice(0, 10),
+        dateMiseEnExamen: jourLocal(),
         ...ident,
         infractions: (a.infractionsAjouter || []).map(buildInfraction),
         elementsPersonnalite: [],

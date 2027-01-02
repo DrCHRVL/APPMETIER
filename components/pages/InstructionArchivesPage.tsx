@@ -150,7 +150,7 @@ export const InstructionArchivesPage = ({
       showToast('Résultat enregistré', 'success');
     } catch (e) {
       console.error(e);
-      showToast('Erreur lors de l\'enregistrement', 'error');
+      throw e; // la fenêtre de saisie l'affiche et reste ouverte
     }
   };
 

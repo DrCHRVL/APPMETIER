@@ -17,7 +17,7 @@
 import crypto from 'node:crypto'
 import { attacheTj, readVault, writeVault, listDocsMeta, docServerKey } from './store.mjs'
 import { encryptJson, decryptJson } from './crypto.mjs'
-import { loadContentieux, normalizeNom } from './dossier.mjs'
+import { loadContentieux } from './dossier.mjs'
 import { instructionCorpus } from './instru.mjs'
 import { bloc as blocConsigne } from './consignes.mjs'
 
@@ -42,6 +42,15 @@ export function loadOverlay(keys) {
   const env = readVault(attacheTj(), OVERLAY)
   if (!env) return null
   try { return decryptJson(keys.global, env) } catch { return null }
+}
+
+/** Overlay à modifier : vide s'il n'existe pas ; ERREUR s'il est illisible (on n'écrase jamais ce qu'on ne sait pas lire). */
+export function overlayAEcrire(keys) {
+  const ov = loadOverlay(keys)
+  if (!ov && readVault(attacheTj(), OVERLAY)) {
+    throw new Error('Cartographie illisible avec le trousseau remis — rien n\'a été écrit (remettre les clés depuis l\'app)')
+  }
+  return ov || emptyOverlay()
 }
 
 export function saveOverlay(keys, file) {
@@ -169,7 +178,7 @@ export async function appendCampAssignments(keys, { label, color, membres }) {
   if (!lbl) throw new Error('Libellé du camp requis')
   const noms = (Array.isArray(membres) ? membres : []).map((m) => String(m || '').trim()).filter(Boolean)
   if (noms.length === 0) throw new Error('Au moins un membre requis')
-  const ov = loadOverlay(keys) || emptyOverlay()
+  const ov = overlayAEcrire(keys)
   ov.mecCamps = ov.mecCamps || []
   const dejaAssigne = new Set(ov.mecCamps.map((c) => c.mecId))
   // Retraits manuels : un id présent dans les tombstones a été retiré d'un
@@ -378,9 +387,6 @@ export function rapprochementsInterDossiers(keys, { includeArchived = false } = 
     }
   }
 
-  const ov = loadOverlay(keys)
-  const liensExistants = new Set((ov?.liensRenseignement || []).map((l) => [l.source, l.target].sort().join('||')))
-
   const partages = []
   for (const [ent, parDossier] of index) {
     if (parDossier.size < 2) continue // pas partagé
@@ -505,7 +511,7 @@ export async function appendMecExNihilo(keys, { nom, alias, notes }) {
   if (!clean) throw new Error('Nom de la personne requis')
   const key = mecCanonId(clean)
   if (!key) throw new Error('Nom invalide')
-  const ov = loadOverlay(keys) || emptyOverlay()
+  const ov = overlayAEcrire(keys)
   ov.mecsExNihilo = ov.mecsExNihilo || []
   if (ov.mecsExNihilo.some((m) => mecCanonId(m.displayName || m.id) === key)) {
     return { doublon: true, message: `« ${clean} » figure déjà sur la carte` }
@@ -515,7 +521,7 @@ export async function appendMecExNihilo(keys, { nom, alias, notes }) {
   ov.mecsExNihilo.push({
     id, displayName: clean,
     alias: Array.isArray(alias) ? alias.map((a) => String(a).trim()).filter(Boolean).slice(0, 12) : [],
-    notes: notes ? String(notes).slice(0, 500) : undefined,
+    notes: notes ? String(notes) : undefined,
     createdAt: now, updatedAt: now,
   })
   await saveOverlay(keys, ov)
@@ -538,7 +544,7 @@ export async function appendMecNoteEnrichissement(keys, { nom, notes, alias }) {
   if (!ajout) throw new Error('Notes à ajouter requises')
   const key = mecCanonId(clean)
   if (!key) throw new Error('Nom invalide')
-  const ov = loadOverlay(keys) || emptyOverlay()
+  const ov = overlayAEcrire(keys)
   ov.mecsExNihilo = ov.mecsExNihilo || []
   const now = Date.now()
   const stamp = new Date(now).toLocaleDateString('fr-FR')
@@ -605,7 +611,7 @@ export async function appendLien(keys, { sourceNom, targetNom, label, notes }) {
   if (!source) throw new Error(`Aucun nœud de la carte ne correspond à « ${sourceNom} » : lien non créé`)
   if (!target) throw new Error(`Aucun nœud de la carte ne correspond à « ${targetNom} » : lien non créé`)
   if (source === target) throw new Error('Source et cible identiques')
-  const ov = loadOverlay(keys) || emptyOverlay()
+  const ov = overlayAEcrire(keys)
   ov.liensRenseignement = ov.liensRenseignement || []
   const key = [source, target].sort().join('||')
   if (ov.liensRenseignement.some((l) => [l.source, l.target].sort().join('||') === key)) {
@@ -616,7 +622,7 @@ export async function appendLien(keys, { sourceNom, targetNom, label, notes }) {
     id: 'lien_ia_' + now.toString(36) + Math.floor(now % 1000),
     source, target,
     label: label ? String(label).slice(0, 120) : undefined,
-    notes: notes ? String(notes).slice(0, 500) : undefined,
+    notes: notes ? String(notes) : undefined,
     createdAt: now, updatedAt: now,
   })
   await saveOverlay(keys, ov)
@@ -794,7 +800,7 @@ export function dossierExNihiloExiste(keys, label) {
 export async function appendDossierExNihilo(keys, { label, dateApprox, misEnCause, natinfCodes, notes }) {
   const lbl = String(label || '').trim()
   if (!lbl) throw new Error('Libellé du dossier requis')
-  const ov = loadOverlay(keys) || emptyOverlay()
+  const ov = overlayAEcrire(keys)
   ov.dossiersExNihilo = ov.dossiersExNihilo || []
   ov.mecsExNihilo = ov.mecsExNihilo || []
   if (ov.dossiersExNihilo.some((d) => String(d.label || '').trim().toLowerCase() === lbl.toLowerCase())) {
@@ -841,7 +847,7 @@ export async function appendDossierExNihilo(keys, { label, dateApprox, misEnCaus
     dateApprox: dateApprox ? String(dateApprox).slice(0, 40) : undefined,
     mecIds,
     natinfCodes: (Array.isArray(natinfCodes) && natinfCodes.length) ? natinfCodes.map(String) : undefined,
-    notes: notes ? String(notes).slice(0, 1000) : undefined,
+    notes: notes ? String(notes) : undefined,
     createdAt: now,
     updatedAt: now,
   })

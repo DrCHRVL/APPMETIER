@@ -7,6 +7,7 @@ import { Input } from '../../ui/input';
 import { calculateDMLEcheance } from '@/utils/instructionUtils';
 import { DELAI_DML_JOURS } from '@/config/dpRegimes';
 import type { DemandeMiseEnLiberte } from '@/types/instructionTypes';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface Props {
   value: DemandeMiseEnLiberte[];
@@ -22,7 +23,7 @@ const STATUT_LABELS: Record<DemandeMiseEnLiberte['statut'], { label: string; col
 
 export const DMLsManager = ({ value, onChange, readOnly }: Props) => {
   const [showForm, setShowForm] = useState(false);
-  const [draftDate, setDraftDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [draftDate, setDraftDate] = useState(() => DateUtils.todayLocal());
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -39,7 +40,7 @@ export const DMLsManager = ({ value, onChange, readOnly }: Props) => {
         statut: 'en_attente',
       },
     ]);
-    setDraftDate(new Date().toISOString().split('T')[0]);
+    setDraftDate(DateUtils.todayLocal());
     setShowForm(false);
   };
 

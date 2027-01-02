@@ -14,6 +14,7 @@
  * dans `config/acteTypes.ts` (et réciproquement). Les 12 catégories
  * correspondent à des régimes légaux du CPP : elles changent rarement.
  */
+import { jourLocal } from './ordonnancement.mjs'
 
 /**
  * @typedef {Object} AutreActeSkeleton
@@ -166,6 +167,9 @@ export function verifierDescriptionActe(description) {
   if (trouve) throw new Error(`Description d'acte refusée (« ${trouve[0]} ») — ${REGLE_DESCRIPTION_ACTE}`)
 }
 
+/** Description extraite automatiquement : vide plutôt que refusée, pour ne pas perdre l'acte. */
+export const descriptionActeOuVide = (description) => (PROCEDURE_DANS_DESCRIPTION.test(String(description || '')) ? '' : String(description || ''))
+
 /** Unité de durée valide ('jours' par défaut, comme l'app). */
 export const uniteDuree = (u, defaut = 'jours') => (['jours', 'mois', 'heures'].includes(u) ? u : defaut)
 
@@ -224,11 +228,11 @@ export function deriveAutreActeFields(cfg, opts = {}) {
 
   if (!cfg.hasDuree) {
     // Art. 76 déjà autorisé : pas de durée propre ni de pose, directement en cours.
-    const dateDebut = opts.dateDebut || new Date().toISOString().slice(0, 10)
+    const dateDebut = opts.dateDebut || jourLocal()
     return { statut: 'en_cours', dateDebut, dateFin: '', duree: '', dureeUnit, maxProlongations, datePose: '' }
   }
 
-  const dateDebut = opts.dateDebut || new Date().toISOString().slice(0, 10)
+  const dateDebut = opts.dateDebut || jourLocal()
   const dateFin = ajouterDuree(dateDebut, effectiveDuree, dureeUnit)
   // Mesure autorisée mais pas encore posée : en attente de pose, comme dans l'app.
   return { statut: 'pose_pending', dateDebut, dateFin, duree: effectiveDuree || '0', dureeUnit, maxProlongations, datePose: '' }

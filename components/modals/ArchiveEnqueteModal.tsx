@@ -13,6 +13,7 @@ import { OverboardPinnedAlertModal } from './OverboardPinnedAlertModal';
 import { Tag, ToDoItem } from '@/types/interfaces';
 import { emptyConfiscations, hasAnySaisies, Confiscations } from '@/types/audienceTypes';
 import { SaisiesForm } from '../sections/SaisiesForm';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface ArchiveEnqueteModalProps {
   isOpen: boolean;
@@ -200,7 +201,7 @@ export const ArchiveEnqueteModal = ({
       showToast('Résultats enregistrés et enquête archivée', 'success');
     } catch (error) {
       console.error('Erreur sauvegarde:', error);
-      showToast('Erreur lors de l\'enregistrement des résultats', 'error');
+      throw error; // la fenêtre de saisie l'affiche et reste ouverte
     }
   };
 
@@ -410,7 +411,7 @@ export const ArchiveEnqueteModal = ({
             onClose();
           }}
           enqueteId={enqueteId}
-          initialDate={new Date().toISOString().split('T')[0]} // Date du jour
+          initialDate={DateUtils.todayLocal()} // Date du jour
           initialMotif=""
           onSave={handleClassementSave}
           onDelete={handleClassementDelete} // Fonction factice, ne sera jamais appelée

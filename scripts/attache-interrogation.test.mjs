@@ -78,9 +78,11 @@ const runs = []
 // au contrôle d'élusion, la surveillance « rien à signaler » est soudain jugée pertinente.
 let panne = 0
 let controleTrouve = false
+let pendantLeRun = null
 I.configurerInterrogation({
   runModele: async ({ prompt, json, model }) => {
     runs.push({ prompt, json, model })
+    if (pendantLeRun) { pendantLeRun(); pendantLeRun = null }
     if (panne > 0) { panne--; return { ok: false, error: 'délai dépassé' } }
     if (!json) return { ok: true, texte: '## Ce que les pièces établissent\nDURAND a loué un local au nom de la SASU ECRAN [700/1/2026 - ALPHA] PV/D1_audition.txt. '.repeat(3), envelope: {} }
     const ids = [...prompt.matchAll(/═══ PIÈCE (.+?) ═══\n([\s\S]*?)(?=\n\n═══ PIÈCE |$)/g)]
@@ -154,6 +156,23 @@ const fiches = I.creerInterrogation(keys, { question: 'Quelles fiches parlent de
 r = await I.interrogationsStep(keys)
 it = I.lireInterrogation(keys, fiches.id)
 attendu('niveau fiches, pièce sans fiche : nommée non lue, aucun verdict demandé', it.nonLues.length === 1 && it.nonLues[0].raison === 'sans fiche au registre' && it.pertinentes.length === 0, JSON.stringify({ r, nonLues: it.nonLues }))
+
+// ── Deux pièces longues à la suite : le verdict du premier lot n'est pas perdu
+const longue = (debut) => debut + ' Transcription.'.repeat(6_000)
+for (const [rel, t] of [['PV/D2_longue.txt', longue('La SASU ECRAN loue le local.')], ['PV/D3_longue.txt', longue('Néant.')]]) {
+  writeDocBlob(attacheTj(), KEY_B, rel, encryptDocBlob(keyGlobal, Buffer.from(t, 'utf8')), { savedBy: 'test' })
+}
+const deuxLongues = I.creerInterrogation(keys, { question: 'Quelles pièces évoquent une société écran ?', numero: NUM_B })
+for (let i = 0; i < 4; i++) await I.interrogationsStep(keys)
+it = I.lireInterrogation(keys, deuxLongues.id)
+attendu('deux pièces longues : la première reste retenue', it.etat === 'fait' && it.pertinentes.some((p) => p.chemin === 'PV/D2_longue.txt' && !p.controle), JSON.stringify({ etat: it.etat, ecartees: it.ecartees }))
+
+// ── Arrêt demandé PENDANT un appel au modèle : il prime sur le pas en cours
+const stoppee = I.creerInterrogation(keys, { question: 'Quelles pièces évoquent une société écran ?', numero: NUM_B })
+runs.length = 0
+pendantLeRun = () => I.arreterInterrogation(keys, stoppee.id)
+r = await I.interrogationsStep(keys)
+attendu('arrêt en cours de lot : respecté, plus aucun appel', r.etape === 'arretee' && runs.length === 1 && I.lireInterrogation(keys, stoppee.id).etat === 'arretee' && await I.interrogationsStep(keys) === null, JSON.stringify(r))
 
 fs.rmSync(SCRATCH, { recursive: true, force: true })
 if (echecs.length) {

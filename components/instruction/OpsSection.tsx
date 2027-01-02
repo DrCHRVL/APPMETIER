@@ -6,6 +6,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import type { OPInstruction } from '@/types/instructionTypes';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface Props {
   ops: OPInstruction[];
@@ -16,7 +17,7 @@ interface Props {
 export const OpsSection = ({ ops, onChange, readOnly }: Props) => {
   const [showForm, setShowForm] = useState(false);
   const [draft, setDraft] = useState({
-    date: new Date().toISOString().split('T')[0],
+    date: DateUtils.todayLocal(),
     description: '',
     service: '',
   });
@@ -40,7 +41,7 @@ export const OpsSection = ({ ops, onChange, readOnly }: Props) => {
         service: draft.service.trim() || undefined,
       },
     ]);
-    setDraft({ date: new Date().toISOString().split('T')[0], description: '', service: '' });
+    setDraft({ date: DateUtils.todayLocal(), description: '', service: '' });
     setShowForm(false);
   };
 
@@ -128,7 +129,7 @@ export const OpsSection = ({ ops, onChange, readOnly }: Props) => {
                         handleUpdate(op.id, {
                           requisitionsRedigees: e.target.checked,
                           dateRequisitions: e.target.checked
-                            ? op.dateRequisitions || new Date().toISOString().split('T')[0]
+                            ? op.dateRequisitions || DateUtils.todayLocal()
                             : undefined,
                         })
                       }

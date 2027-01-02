@@ -36,6 +36,8 @@ import { RefreshStatus } from '../ui/RefreshIconButton';
 import { useDescriptionActualisation } from '@/hooks/useDescriptionActualisation';
 import { SuiviAlertModal } from './SuiviAlertModal';
 import { ToDoItem } from '@/types/interfaces';
+import { format } from 'date-fns';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface EnqueteDetailModalProps {
   enquete: Enquete;
@@ -232,7 +234,7 @@ const EnqueteDetailModalImpl = ({
 
   const handleAddOPPhase = useCallback(() => {
     const id = nextOPPhaseId(enquete.opPhases);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = DateUtils.todayLocal();
     updateOPPhases([...opPhases, { id, dateDebut: today }]);
   }, [enquete.opPhases, opPhases, updateOPPhases]);
 
@@ -467,7 +469,7 @@ const EnqueteDetailModalImpl = ({
                     <div className="mt-2 space-y-2">
                       {opPhases.map((phase, idx) => {
                         const fallbackEnd = getOPPhaseEndDate({ ...phase, dateFin: undefined });
-                        const fallbackEndIso = fallbackEnd.toISOString().slice(0, 10);
+                        const fallbackEndIso = format(fallbackEnd, 'yyyy-MM-dd');
                         return (
                           <div key={phase.id} className="flex flex-wrap items-center gap-2 bg-white border border-gray-200 rounded p-2">
                             {opPhases.length > 1 && (

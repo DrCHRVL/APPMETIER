@@ -93,6 +93,18 @@ function ecrire(keys, it) {
   atomicWrite(cheminDe(it.id), JSON.stringify(encryptJson(keys.global, it)))
 }
 
+/**
+ * Écriture d'un PAS en cours : si le magistrat a arrêté l'interrogation pendant
+ * l'appel au modèle, l'arrêt prime. Rend false quand il faut s'en tenir là.
+ */
+function ecrirePas(keys, it) {
+  const disque = lireInterrogation(keys, it.id)
+  const arretee = disque?.etat === 'arretee'
+  if (arretee) { it.etat = 'arretee'; it.arreteeLe = disque.arreteeLe }
+  ecrire(keys, it)
+  return !arretee
+}
+
 /** Toutes les interrogations, la plus récente d'abord. */
 export function listerInterrogations(keys) {
   if (!fs.existsSync(DIR())) return []
@@ -299,7 +311,9 @@ async function prochainLot(keys, it, cache, { rels: liste = null } = {}) {
       it.nonLues.push({ dossier: it.enCours.dossier, chemin: it.enCours.chemin, raison: 'texte devenu indisponible' })
       it.enCours = null
     }
-    if (plein()) return lot
+    // Jamais une autre pièce derrière : si elle est longue aussi, elle prendrait la
+    // place de it.enCours et les verdicts déjà rendus sur celle-ci seraient perdus.
+    if (lot.length) return lot
   }
 
   // liste explicite (contrôle d'élusion) ou parcours du plan au curseur
@@ -537,7 +551,7 @@ async function terminer(keys, it) {
     const taux = echantillon.length ? trouvees / echantillon.length : 0
     const manqueesEstimees = Math.round(taux * it.ecartees.length)
     it.elusion = { echantillon: echantillon.length, trouvees, taux, manqueesEstimees, rappelEstime: it.pertinentes.length / Math.max(1, it.pertinentes.length + manqueesEstimees) }
-    ecrire(keys, it)
+    if (!ecrirePas(keys, it)) return { arretee: true }
   }
   const modele = modeleSynthese(it)
   const run = await deps.runModele({ prompt: promptSynthese(keys, it), model: modele, json: false, label: 'interrogation_synthese' })
@@ -549,6 +563,7 @@ async function terminer(keys, it) {
   }
   await recordUsage({ run: 'interrogation', model: modele, usage: extractUsage(run.envelope) })
   it.synthese = texte
+  if (!ecrirePas(keys, it)) return { arretee: true }
   // Niveau « rapports » : les dossiers retenus sont relus PIÈCE PAR PIÈCE,
   // par une interrogation enchaînée (même question, périmètre réduit).
   if (it.niveau === 'rapports' && it.approfondir && it.pertinentes.length && !it.suiteId) {
@@ -584,12 +599,12 @@ export async function interrogationsStep(keys, { onHold = async () => false, max
   if (it.niveau === 'rapports' && restantes(it) > 0) {
     const p = await preparerRapports(keys, it, onHold)
     if (it.echecs >= ECHECS_MAX) it.etat = 'echec'
-    ecrire(keys, it)
+    if (!ecrirePas(keys, it)) return { ...bilan(), etape: 'arretee' }
     if (!p.pret) return { ...bilan(), etape: p.differe ? 'differe' : it.etat === 'echec' ? 'echec' : 'rapports', ...(it.rapportsAttente ? { attente: it.rapportsAttente } : {}), ...(it.erreur ? { erreur: it.erreur } : {}) }
   }
   for (let i = 0; i < maxLots; i++) {
     const r = await jugerProchainLot(keys, it, cache)
-    ecrire(keys, it)
+    if (!ecrirePas(keys, it)) return { ...bilan(), etape: 'arretee' }
     if (r.vide) break
     if (!r.ok) {
       if (it.echecs >= ECHECS_MAX) { it.etat = 'echec'; ecrire(keys, it) }
@@ -599,8 +614,10 @@ export async function interrogationsStep(keys, { onHold = async () => false, max
   }
   if (restantes(it) > 0 || it.enCours) return { ...bilan(), etape: 'lots' }
   const fin = await terminer(keys, it)
+  if (fin.arretee) return { ...bilan(), etape: 'arretee' }
   if (!fin.fini && it.echecs >= ECHECS_MAX) it.etat = 'echec'
-  ecrire(keys, it)
+  if (!fin.fini && !ecrirePas(keys, it)) return { ...bilan(), etape: 'arretee' }
+  if (fin.fini) ecrire(keys, it)
   return { ...bilan(), etape: fin.fini ? 'fait' : it.etat === 'echec' ? 'echec' : 'synthese_echouee', ...(it.erreur ? { erreur: it.erreur } : {}) }
 }
 

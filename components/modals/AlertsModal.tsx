@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
-import { Alert } from '@/types/interfaces';
+import { Alert, AlerteInstruction } from '@/types/interfaces';
 import { formatDistanceToNow } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { AlertManager } from '@/utils/alerts/alertManager';
@@ -15,6 +15,7 @@ interface AlertsModalProps {
   onValidateAlert: (alertId: number | number[]) => void;
   onSnoozeAlert: (alertId: number, daysOrDate: number | string) => void;
   onOpenEnquete?: (enqueteId: number) => void;
+  onOpenInstruction?: (instructionId: number) => void;
 }
 
 export const AlertsModal = ({
@@ -23,7 +24,8 @@ export const AlertsModal = ({
   alerts,
   onValidateAlert,
   onSnoozeAlert,
-  onOpenEnquete
+  onOpenEnquete,
+  onOpenInstruction
 }: AlertsModalProps) => {
   const [snoozeType, setSnoozeType] = useState<'days' | 'date'>('days');
   const [snoozeDays, setSnoozeDays] = useState(7);
@@ -61,7 +63,9 @@ export const AlertsModal = ({
 
   const handleOpenEnquete = (alert: Alert) => {
     if (!onOpenEnquete || alert.isAIRAlert) return;
-    onOpenEnquete(alert.enqueteId);
+    const { instructionId } = alert as AlerteInstruction;
+    if (instructionId != null) onOpenInstruction?.(instructionId);
+    else onOpenEnquete(alert.enqueteId);
     onClose();
   };
 

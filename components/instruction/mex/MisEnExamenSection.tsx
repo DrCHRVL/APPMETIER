@@ -8,6 +8,7 @@ import { Label } from '../../ui/label';
 import { MecAutocompleteInput } from '../../ui/MecAutocompleteInput';
 import { MisEnExamenCard } from './MisEnExamenCard';
 import type { MisEnExamen, Suspect, SaisineItem } from '@/types/instructionTypes';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface Props {
   misEnExamen: MisEnExamen[];
@@ -42,7 +43,7 @@ const SuspectCard = ({ suspect, onDelete, onEdit, onConvert, readOnly, allKnownN
   const [draftNom, setDraftNom] = useState(suspect.nom);
   const [draftRole, setDraftRole] = useState(suspect.role ?? '');
   const [converting, setConverting] = useState(false);
-  const [dateMex, setDateMex] = useState(() => new Date().toISOString().split('T')[0]);
+  const [dateMex, setDateMex] = useState(() => DateUtils.todayLocal());
 
   const saveEdit = () => {
     if (!draftNom.trim()) return;
@@ -179,7 +180,7 @@ const SuspectCard = ({ suspect, onDelete, onEdit, onConvert, readOnly, allKnownN
 export const MisEnExamenSection = ({ misEnExamen, suspects = [], saisine = [], onChange, onSuspectsChange, readOnly, allKnownNames = [], knownNameHints }: Props) => {
   const [showAddMexForm, setShowAddMexForm] = useState(false);
   const [draftNom, setDraftNom] = useState('');
-  const [draftDate, setDraftDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [draftDate, setDraftDate] = useState(() => DateUtils.todayLocal());
   const [lastAddedId, setLastAddedId] = useState<number | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(
     () => new Set(misEnExamen.length === 1 ? [misEnExamen[0].id] : []),
@@ -226,7 +227,7 @@ export const MisEnExamenSection = ({ misEnExamen, suspects = [], saisine = [], o
     onChange([...misEnExamen, newMex]);
     setLastAddedId(newId);
     setDraftNom('');
-    setDraftDate(new Date().toISOString().split('T')[0]);
+    setDraftDate(DateUtils.todayLocal());
     setShowAddMexForm(false);
   };
 

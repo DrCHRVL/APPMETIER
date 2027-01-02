@@ -24,6 +24,7 @@ import { natinfEntry, natinfLabel } from './natinf.mjs'
 import { docCacheBasename } from '../../lib/documents/docCacheCore.mjs'
 import { extractPdfText } from './ocr.mjs'
 import { extractOfficeText, isOfficeExt, extractSpreadsheetText, isSpreadsheetExt } from './officeText.mjs'
+import { jourLocal } from './ordonnancement.mjs'
 
 /**
  * Signature des écritures VISIBLES des autres utilisateurs (CR, metadata de
@@ -1077,9 +1078,12 @@ export async function ajouterDocumentEnquete(keys, numero, doc) {
   })
 }
 
-/** Enregistre un nouvel acte. kind : ecoute | geolocalisation | autre. */
+/**
+ * Enregistre un nouvel acte. kind : ecoute | geolocalisation | autre.
+ * La description est contrôlée au DÉPÔT (outil enregistrer_acte, addProposition),
+ * pas ici : valider une proposition déposée avant la règle doit rester possible.
+ */
 export async function enregistrerActe(keys, { numero, kind, dateDebut, duree, dureeUnit, cible, objet, type, description, statut, datePose }) {
-  verifierDescriptionActe(description)
   return mutate(keys, numero, (e) => {
     // Un acte est retrouvé PAR SON ID (modifierActe, acterProlongation) : deux
     // créations dans la même milliseconde ne doivent pas partager le leur.
@@ -1087,7 +1091,7 @@ export async function enregistrerActe(keys, { numero, kind, dateDebut, duree, du
     let id = Date.now()
     while (ids.includes(id)) id++
     const unit = uniteDuree(dureeUnit)
-    const debut = dateDebut || new Date().toISOString().slice(0, 10)
+    const debut = dateDebut || jourLocal()
     const finDepuis = (depart) => ajouterDuree(depart, duree, unit)
     let dateFin = finDepuis(debut)
     const base = {
@@ -1181,13 +1185,13 @@ export async function acterProlongation(keys, { numero, acteId, mode, duree, dur
     if (!nouvelleFin) throw new Error(`Date de fin illisible sur l'acte ${acteId} : ${a.dateFin}`)
     a.prolongationsHistory = a.prolongationsHistory || []
     a.prolongationsHistory.push({
-      date: new Date().toISOString().slice(0, 10),
+      date: jourLocal(),
       dureeAjoutee: String(d),
       dureeInitiale: String(a.duree || ''),
       dureeUnit: unit,
       dureeInitialeUnit: a.dureeUnit || 'jours',
     })
-    a.prolongationDate = new Date().toISOString().slice(0, 10)
+    a.prolongationDate = jourLocal()
     a.dateFin = nouvelleFin
     a.statut = 'en_cours'
     delete a.prolongationData
@@ -1222,7 +1226,7 @@ export async function classerNote(keys, { numero, titre, contenu, date, enqueteu
     const html = crHtml(titre, contenu)
     e.comptesRendus.push({
       id,
-      date: (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ? date : new Date().toISOString().slice(0, 10),
+      date: (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) ? date : jourLocal(),
       enqueteur: author,
       description: html,
       // createdBy = identifiant de l'administrateur (comme un CR saisi par lui
@@ -1908,7 +1912,7 @@ export async function modifierActe(keys, { numero, acteId, operation, date, cibl
   const ops = ['autorisation_accordee', 'refus_jld', 'pose', 'pose_avortee', 'terminer', 'champs']
   if (!ops.includes(operation)) throw new Error(`operation attendue : ${ops.join(' | ')}`)
   verifierDescriptionActe(description)
-  const jour = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : new Date().toISOString().slice(0, 10))
+  const jour = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : jourLocal())
   return mutate(keys, numero, (e) => {
     const found = collectionOf(e, acteId)
     if (!found) throw new Error(`Acte ${acteId} introuvable dans ${numero}`)
