@@ -129,6 +129,20 @@ await v.versementsStep(keys, { nuit: false, maintenant: demain })
 await v.versementsStep(keys, { nuit: false, maintenant: demain })
 attendu('trois échecs : abandon (rien ne tourne en boucle)', v.listerVersements()[1].etat === 'echec' && runs.length === 4 && await v.versementsStep(keys, { nuit: true }) === null)
 
+// pièce illisible (photo) ou retirée depuis : ni ce versement ni les suivants n'attendent
+const { listDocsMeta, attacheDir: attacheDirTest } = await import(`${REPO}/scripts/attache/store.mjs`)
+writeDocBlob(attacheTj(), KEY, 'PV/photo.jpg', Buffer.from('illisible'), { savedBy: 'test' })
+const photo = listDocsMeta(attacheTj(), KEY).find((d) => d.rel === 'PV/photo.jpg')
+reponse = { ok: true, text: 'Synthèse du versement. '.repeat(20), convId: 'c2' }
+v.enregistrerVersement(NUM, [...RELS, 'PV/photo.jpg', 'PV/retiree.pdf'])
+r = await v.versementsStep(keys, { nuit: true })
+attendu('pièce pas encore ingérée : on l\'attend', r.etape === 'fiches' && r.pretes === 4 && r.total === 5, JSON.stringify(r))
+const etatIngest = path.join(path.dirname(attacheDirTest('ingest/x')), `${KEY}.json`)
+fs.mkdirSync(path.dirname(etatIngest), { recursive: true })
+fs.writeFileSync(etatIngest, JSON.stringify({ v: 1, sig: null, echecs: { 'PV/photo.jpg': String(photo.savedAt) } }))
+r = await v.versementsStep(keys, { nuit: true })
+attendu('pièce illisible ou retirée : l\'analyse part, et les nomme', r.etape === 'fait' && /PIÈCES NON LUES \(2\)[^\n]*\n.*PV\/photo\.jpg, PV\/retiree\.pdf/.test(runs.at(-1).prompt), JSON.stringify(r))
+
 fs.rmSync(SCRATCH, { recursive: true, force: true })
 if (echecs.length) {
   console.log(`\n${echecs.length} échec(s).`)

@@ -561,10 +561,10 @@ export class UserPreferencesSyncService {
   private async performSync(): Promise<void> {
     if (!this.currentUsername) return;
     try {
-      const [serverFile, localFile] = await Promise.all([
-        pullServer(this.currentUsername),
-        readLocal(this.currentUsername),
-      ]);
+      // Le serveur d'abord, le local ENSUITE : une saisie faite pendant le
+      // téléchargement (jusqu'à 15 s) serait sinon écrasée par la fusion.
+      const serverFile = await pullServer(this.currentUsername);
+      const localFile = await readLocal(this.currentUsername);
 
       const merged = mergeLatest(localFile, serverFile);
       if (!merged) {

@@ -21,9 +21,10 @@
  * forfait), l'analyse part d'elle-même au-delà de 24 h d'attente. Le forfait
  * peut la différer, jamais l'annuler.
  */
-import { attacheDir, readJson, atomicWrite, docServerKey } from './store.mjs'
+import { attacheDir, attacheTj, readJson, atomicWrite, docServerKey, listDocsMeta } from './store.mjs'
 import { loadContentieux, numeroCanonique, classerNote } from './dossier.mjs'
 import { readRegistre, registreFichesStep } from './registre.mjs'
+import { piecesIllisibles } from './ingest.mjs'
 import { mecCanonId } from './carto.mjs'
 import { runAgent } from './agent.mjs'
 import { audit } from './journal.mjs'
@@ -68,13 +69,24 @@ export function listerVersements() {
   return readEtat().versements
 }
 
-/** Une pièce est prête quand sa fiche est établie sur la pièce entière (ou abandonnée). */
+/**
+ * Une pièce est prête quand sa fiche est établie sur la pièce entière (ou
+ * abandonnée). Une pièce illisible (photo, PDF corrompu) ou retirée du dossier
+ * ne sera jamais fichée : l'attendre bloquerait ce versement et tous les suivants.
+ */
 function couverture(keys, v) {
-  const reg = readRegistre(keys, docServerKey(numeroCanonique(keys, v.numero)))
+  const docKey = docServerKey(numeroCanonique(keys, v.numero))
+  const reg = readRegistre(keys, docKey)
+  const metas = listDocsMeta(attacheTj(), docKey)
+  const presentes = new Set(metas.map((m) => String(m.rel)))
+  const illisibles = piecesIllisibles(docKey, metas)
   let pretes = 0
   for (const rel of v.rels) {
     const e = reg.pieces[rel]
-    if (!e) continue // pas encore ingérée
+    if (!e) {
+      if (!presentes.has(rel) || illisibles.has(rel)) pretes++
+      continue // sinon : pas encore ingérée
+    }
     if ((e.fiche && e.fiche.integrale) || (e.ficheEchecs || 0) >= 2) pretes++
   }
   return { total: v.rels.length, pretes, reg }
@@ -102,6 +114,7 @@ export function donneesVersement(keys, v, reg, { titre } = {}) {
   const adresses = new Map()
   const ibans = new Map()
   const chrono = []
+  const nonLues = []
   const ajouter = (map, cle, init, rel, maj) => {
     if (!cle) return
     if (!map.has(cle)) map.set(cle, { ...init, cotes: [] })
@@ -111,7 +124,7 @@ export function donneesVersement(keys, v, reg, { titre } = {}) {
   }
   for (const rel of v.rels) {
     const entree = reg.pieces[rel]
-    if (!entree) continue
+    if (!entree) { nonLues.push(rel); continue }
     const f = entree.fiche || {}
     for (const p of f.personnes || []) {
       if (RE_ROLE_NEUTRE.test(String(p.role || ''))) continue
@@ -176,6 +189,7 @@ export function donneesVersement(keys, v, reg, { titre } = {}) {
   }
   out.push('', `───── CHRONOLOGIE PIÈCE PAR PIÈCE (${chrono.length}) ─────`, ...lignesChrono)
   if (omises) out.push(`(${omises} pièce(s) non jointes faute de place — registre_lire numero:"${canon}" pour les consulter)`)
+  if (nonLues.length) out.push('', `───── PIÈCES NON LUES (${nonLues.length}) — texte non extractible ou pièce retirée : à signaler comme telles ─────`, cotes(nonLues))
   return out.join('\n')
 }
 

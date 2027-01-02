@@ -333,14 +333,7 @@ export class AIRSyncService {
 
     this.isSync = true;
     try {
-      const [localMesures, localTombstones, personalServer] = await Promise.all([
-        SiralBridge.getData<AIRImportData[]>(mesuresKey(username), []),
-        SiralBridge.getData<AIRTombstone[]>(tombstonesKey(username), []),
-        api.airSync_pull!(networkPath, username),
-      ]);
-
-      const local = Array.isArray(localMesures) ? localMesures : [];
-      const localTomb = Array.isArray(localTombstones) ? localTombstones : [];
+      const personalServer = await api.airSync_pull!(networkPath, username);
 
       // ── Partage : partenaires réciproques (double consentement) ──
       const declined = new Set(this.shareConfig.declined.map(sanitizeUser));
@@ -397,6 +390,15 @@ export class AIRSyncService {
         personalServer?.version || 0,
         sharedServer?.version || 0,
       );
+
+      // Lecture locale APRÈS tous les téléchargements : une saisie faite entre-temps
+      // serait sinon écrasée par la fusion.
+      const [localMesures, localTombstones] = await Promise.all([
+        SiralBridge.getData<AIRImportData[]>(mesuresKey(username), []),
+        SiralBridge.getData<AIRTombstone[]>(tombstonesKey(username), []),
+      ]);
+      const local = Array.isArray(localMesures) ? localMesures : [];
+      const localTomb = Array.isArray(localTombstones) ? localTombstones : [];
 
       const { mesures, tombstones } = mergeMany(
         [local, personalServer?.mesures, sharedServer?.mesures, ...partnerSources],

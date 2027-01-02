@@ -275,11 +275,12 @@ export class TagSyncService {
 
   private async performSync(): Promise<void> {
     try {
-      const [serverFile, localTags, localRequests, legacy, localTagTombs, localReqTombs] = await Promise.all([
-        pullServer(),
+      // Le serveur d'abord, le local ENSUITE : une saisie faite pendant le
+      // téléchargement (jusqu'à 15 s) serait sinon écrasée par la fusion.
+      const [serverFile, legacy] = await Promise.all([pullServer(), pullLegacyTags()]);
+      const [localTags, localRequests, localTagTombs, localReqTombs] = await Promise.all([
         readLocalTags(),
         readLocalTagRequests(),
-        pullLegacyTags(),
         readLocalTombstones(DELETED_TAG_IDS_KEY),
         readLocalTombstones(DELETED_TAG_REQUEST_IDS_KEY),
       ]);

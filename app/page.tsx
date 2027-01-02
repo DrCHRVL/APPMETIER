@@ -2203,7 +2203,9 @@ return (
 
       {selectedInstruction && (
         <InstructionDetailModal
-          dossier={selectedInstruction}
+          // Version VIVANTE : sur un instantané figé à l'ouverture, un ajout
+          // effacerait ce que la synchronisation a apporté depuis.
+          dossier={instructions.find(d => d.id === selectedInstruction.id) ?? selectedInstruction}
           isEditing={isEditingInstruction}
           onClose={() => setSelectedInstruction(null)}
           onEdit={() => setIsEditingInstruction(v => !v)}

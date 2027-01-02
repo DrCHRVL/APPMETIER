@@ -165,19 +165,20 @@ export class AudienceSyncService {
 
   private async performSync(): Promise<void> {
     try {
-      const localAuthorityKeys = this.getActiveLocalAuthorityKeys();
-
       // Le legacy n'est lu que si la migration one-shot n'a jamais été faite
       // sur ce poste. Sinon on évite de ré-injecter les clés numériques nues
       // (`"123"`) qui ressuscitaient les pending — y compris hors ligne.
       const legacyMigrationDone = await isLegacyMigrationDone();
-      const [serverFile, local, legacy] = await Promise.all([
+      // Le serveur d'abord, le local ENSUITE : une saisie faite pendant le
+      // téléchargement (jusqu'à 15 s) serait sinon écrasée par la fusion.
+      const [serverFile, legacy] = await Promise.all([
         pullServer(),
-        readLocal(),
         legacyMigrationDone
           ? Promise.resolve<Record<string, ResultatAudience>>({})
           : pullLegacyAudience(),
       ]);
+      const localAuthorityKeys = this.getActiveLocalAuthorityKeys();
+      const local = await readLocal();
 
       const server = serverFile?.audienceResultats ?? {};
       this.serverVersion = serverFile?.version ?? 0;

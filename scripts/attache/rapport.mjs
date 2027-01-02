@@ -31,6 +31,7 @@ import { attacheDir, attacheTj, attacheContentieux, tjDataDir, ensureDir, readJs
 import { encryptJson, decryptJson } from './crypto.mjs'
 import { numeroCanonique } from './dossier.mjs'
 import { readRegistre, registreFichesStep, numeroDepuisDocKey } from './registre.mjs'
+import { piecesIllisibles } from './ingest.mjs'
 import { donneesVersement } from './versement.mjs'
 import { prompt as promptConsigne } from './consignes.mjs'
 import { runUnTour } from './unTour.mjs'
@@ -69,7 +70,7 @@ function ecrire(keys, docKey, r) {
 
 // ── Signature et couverture ──────────────────────────────────────────────
 
-const piecesDe = (docKey) => listDocsMeta(attacheTj(), docKey).filter((d) => !String(d.rel).startsWith('MD/')).map((d) => String(d.rel)).sort()
+const metasDe = (docKey) => listDocsMeta(attacheTj(), docKey).filter((d) => !String(d.rel).startsWith('MD/'))
 const pochetteDe = (rel) => (rel.includes('/') ? rel.slice(0, rel.indexOf('/')) : '(racine)')
 const fichee = (e) => Boolean(e && ((e.fiche && e.fiche.integrale) || (e.ficheEchecs || 0) >= ECHECS_FICHE_MAX))
 
@@ -85,9 +86,14 @@ function signature(reg, rels) {
 
 /** État d'un dossier : pièces, fichées, signature, pochettes. */
 export function etatRapport(keys, docKey) {
-  const rels = piecesDe(docKey)
+  const metas = metasDe(docKey)
+  const rels = metas.map((d) => String(d.rel)).sort()
+  const illisibles = piecesIllisibles(docKey, metas)
   const reg = readRegistre(keys, docKey)
   const fichees = rels.filter((rel) => fichee(reg.pieces[rel])).length
+  // Une pièce illisible (photo, PDF corrompu) n'aura jamais de fiche : le rapport
+  // se rédige sans elle, et la nomme parmi les non lues.
+  const sansFichePossible = rels.filter((rel) => !reg.pieces[rel] && illisibles.has(rel)).length
   const parPochette = new Map()
   for (const rel of rels) {
     const p = pochetteDe(rel)
@@ -97,7 +103,7 @@ export function etatRapport(keys, docKey) {
   const hierarchique = rels.length > POCHETTE_SEUIL && parPochette.size >= 2
   const rapport = lireRapport(keys, docKey)
   const sig = signature(reg, rels)
-  return { rels, reg, fichees, sig, parPochette, hierarchique, rapport, aJour: Boolean(rapport && rapport.sig === sig), pret: fichees === rels.length }
+  return { rels, reg, fichees, sig, parPochette, hierarchique, rapport, aJour: Boolean(rapport && rapport.sig === sig), pret: fichees > 0 && fichees + sansFichePossible === rels.length, sansTexte: rels.length > 0 && sansFichePossible === rels.length }
 }
 
 // ── Rédaction ────────────────────────────────────────────────────────────
@@ -189,6 +195,7 @@ export async function assurerRapport(keys, numero, { onHold = async () => false,
   let etat = etatRapport(keys, docKey)
   if (!etat.rels.length) return { pret: false, raison: 'dossier sans pièce', fichees: 0, pieces: 0 }
   if (etat.aJour) return { pret: true, rapport: etat.rapport }
+  if (etat.sansTexte) return { pret: false, raison: 'aucune pièce lisible', fichees: 0, pieces: etat.rels.length }
   if (!etat.pret) {
     if (await onHold('rapport de dossier (mini-fiches)')) return { pret: false, raison: 'différé (forfait)', fichees: etat.fichees, pieces: etat.rels.length }
     for (let i = 0; i < lotsFiches; i++) {

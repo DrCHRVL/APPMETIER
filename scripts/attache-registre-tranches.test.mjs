@@ -114,6 +114,21 @@ attendu('fiche ancienne sur pièce longue : refaite en entier', ancienne?.fiche?
 attendu('aucune lecture superflue', runs() === 2, `${runs()} run(s)`)
 attendu('plus rien à faire', r === null)
 
+// ── Écritures concurrentes : ce qui change pendant l'appel au modèle est conservé
+verse('PV/D8_nouvelle.txt', 'Audition de PERS_HUIT.')
+await ingestPass(keys)
+const enVol = registreFichesStep(keys, { docKey: KEY }) // le registre est lu, le modèle « travaille »
+const pendant = readRegistre(keys, KEY)
+pendant.pieces['PV/D3_courte.txt'].flux = { le: '2026-01-01' }
+verse('PV/D9_deposee_pendant.txt', 'Déposée pendant le run.')
+pendant.pieces['PV/D9_deposee_pendant.txt'] = { sha: 'x', entites: {} }
+writeRegistre(keys, KEY, pendant)
+await enVol
+const apres = readRegistre(keys, KEY).pieces
+attendu('pas de fiches : fiche écrite, marque et pièce arrivées entre-temps conservées',
+  Boolean(apres['PV/D8_nouvelle.txt']?.fiche) && Boolean(apres['PV/D3_courte.txt'].flux) && Boolean(apres['PV/D9_deposee_pendant.txt']),
+  JSON.stringify({ fiche: Boolean(apres['PV/D8_nouvelle.txt']?.fiche), flux: apres['PV/D3_courte.txt'].flux }))
+
 fs.rmSync(SCRATCH, { recursive: true, force: true })
 if (echecs.length) {
   console.log(`\n${echecs.length} échec(s).`)

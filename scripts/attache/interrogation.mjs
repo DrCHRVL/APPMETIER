@@ -471,6 +471,7 @@ async function preparerRapports(keys, it, onHold) {
     if (pas.cle.startsWith('carte:')) { it.rapportsPrets[pas.dossier] = 'carte'; continue }
     const avant = lireRapport(keys, pas.cle)
     const r = await assurerRapport(keys, pas.dossier, { onHold })
+    if (r.raison === 'aucune pièce lisible') { it.rapportsPrets[pas.dossier] = 'illisible'; continue } // le lot le nommera non lu
     if (!r.pret) {
       it.rapportsAttente = { dossier: pas.dossier, raison: r.raison, fichees: r.fichees, pieces: r.pieces }
       if (String(r.raison).startsWith('différé')) return { pret: false, differe: true }

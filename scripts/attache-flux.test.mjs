@@ -208,6 +208,12 @@ attendu('versement massif : analyse complète programmée, toutes ses pièces', 
 const reg4 = readRegistre(keys, KEY)
 attendu('pièces du versement massif marquées', Object.values(reg4.pieces).filter((e) => e.flux?.massif).length >= flux.VERSEMENT_MASSIF_SEUIL)
 attendu('file vidée', flux.fileAttente().enAttente.length === 0)
+// Des pièces du lot ingérées APRÈS la programmation n'ont pas la marque : elles ne relancent rien
+for (const e of Object.values(reg4.pieces)) if (e.flux?.massif) delete e.flux
+writeRegistre(keys, KEY, reg4)
+flux.enfiler(keys, { numero: NUM, raison: 'document', par: 'greffe' })
+const b4bis = await flux.traiterDossier(keys, NUM)
+attendu('versement massif : programmé une seule fois', !b4bis.massif && listerVersements().filter((v) => v.numero === NUM).length === 1 && appels.runs.length === 2, JSON.stringify(b4bis))
 
 // ── 7. Premier versement sur un dossier que le flux n'a JAMAIS vu
 // La route de dépôt enregistre la pièce PUIS réveille : le point de référence
