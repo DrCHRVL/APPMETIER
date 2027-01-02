@@ -13,6 +13,7 @@ import { useState, useCallback, FormEvent } from 'react';
 import { NewEnqueteData, Tag } from '@/types/interfaces';
 import { useToast } from '@/contexts/ToastContext';
 import { useTags } from '@/hooks/useTags';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface NewEnqueteModalProps {
   isOpen: boolean;
@@ -36,7 +37,7 @@ export const NewEnqueteModal = ({
   const { getByCode } = useNatinf();
   const [newEnqueteData, setNewEnqueteData] = useState<NewEnqueteData>({
     numero: '',
-    dateDebut: new Date().toISOString().split('T')[0],
+    dateDebut: DateUtils.todayLocal(),
     services: ['', ''],
     description: '',
     misEnCause: [],
@@ -60,7 +61,7 @@ export const NewEnqueteModal = ({
   const resetForm = useCallback(() => {
     setNewEnqueteData({
       numero: '',
-      dateDebut: new Date().toISOString().split('T')[0],
+      dateDebut: DateUtils.todayLocal(),
       services: ['', ''],
       description: '',
       misEnCause: [],

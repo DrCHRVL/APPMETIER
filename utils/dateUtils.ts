@@ -3,6 +3,9 @@ import { fr } from 'date-fns/locale';
 import type { DureeActeUnit } from '@/types/interfaces';
 
 export const DateUtils = {
+  /** Date du jour « AAAA-MM-JJ » en heure LOCALE (toISOString rend la veille jusqu'à 1 h ou 2 h du matin). */
+  todayLocal: (): string => format(new Date(), 'yyyy-MM-dd'),
+
   formatDate: (date: Date | string | null): string => {
     if (!date) return '';
     try {

@@ -39,6 +39,7 @@ import { rafraichirFichierGlobal } from './global.mjs'
 import { ingestPass, readIngestState } from './ingest.mjs'
 import { analyseDocuments } from './analyse.mjs'
 import { addProposition, listPropositions } from './propositions.mjs'
+import { descriptionActeOuVide } from './acteTypes.mjs'
 import { audit } from './journal.mjs'
 import { runAgent, agentConfig } from './agent.mjs'
 import { economicalModel } from './subagents.mjs'
@@ -399,7 +400,7 @@ async function analyserActes(keys, e, docKey, rels) {
           ...(ecoute ? { cible } : { objet: a.objetDescription || cible }),
           dateDebut: requete ? '' : (a.dateAutorisation || ''),
           duree: Number(a.duree) || undefined, dureeUnit: a.dureeUnit === 'mois' ? 'mois' : 'jours',
-          description: a.utilisateur || a.titulaire || '',
+          description: descriptionActeOuVide(a.utilisateur || a.titulaire),
           statut: requete ? 'autorisation_pending' : 'en_cours',
         },
       })

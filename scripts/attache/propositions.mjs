@@ -44,26 +44,39 @@ const TYPES = ['mec', 'acte', 'cr', 'lien', 'dossier', 'dossier_carto', 'mec_car
 // d'un ✓ (écriture versionnée) depuis Paramètres → Attaché IA.
 const TYPES_DOSSIER = ['mec', 'acte', 'cr']
 
-function load(keys) {
+function lireFichier(keys) {
   const env = readJson(FILE(), null)
   if (!env) return []
+  const { propositions } = decryptJson(keys.global, env)
+  return Array.isArray(propositions) ? propositions : []
+}
+
+function load(keys) {
   try {
-    const { propositions } = decryptJson(keys.global, env)
-    return Array.isArray(propositions) ? propositions : []
+    return lireFichier(keys)
   } catch {
     return []
   }
 }
 
-async function save(keys, propositions) {
+/**
+ * Enregistre UNE proposition (ajout, ou remplacement par id) sur le fichier RELU
+ * à l'instant : le service, le connecteur et les runs déposent en parallèle, et
+ * réécrire une liste lue plus tôt effaçait les dépôts faits entre-temps. Un
+ * fichier illisible lève une erreur au lieu d'être remplacé.
+ */
+async function save(keys, prop) {
   await withFileLock('attache-propositions', async () => {
     ensureDir(attacheDir())
+    let list = lireFichier(keys)
+    const i = list.findIndex((p) => p.id === prop.id)
+    if (i >= 0) list[i] = prop
+    else list.push(prop)
     // purge douce : on garde 400 entrées max (les traitées les plus anciennes partent)
-    let list = propositions
     if (list.length > 400) {
       const pending = list.filter((p) => p.statut === 'en_attente')
-      const done = list.filter((p) => p.statut !== 'en_attente').slice(-(400 - pending.length))
-      list = [...done, ...pending]
+      const done = list.filter((p) => p.statut !== 'en_attente')
+      list = [...done.slice(Math.max(0, list.length - 400)), ...pending]
     }
     atomicWrite(FILE(), JSON.stringify(encryptJson(keys.global, { propositions: list }, { savedAt: new Date().toISOString() })))
   })
@@ -243,8 +256,7 @@ export async function addProposition(keys, { numero, type, payload, source, titr
     // pas se retrouver écrites dans la fiche du mis en cause à la validation.
     ...(avertissements.length ? { avertissements } : {}),
   }
-  propositions.push(prop)
-  await save(keys, propositions)
+  await save(keys, prop)
   await audit(keys, 'proposition_deposee', { id: prop.id, numero: prop.numero, type, titre: prop.titre, source: prop.source, avertissements: avertissements.length || undefined })
   return { id: prop.id, ...(avertissements.length ? { avertissements } : {}) }
 }
@@ -326,7 +338,7 @@ export async function retirerProposition(keys, { id, motif }) {
   prop.retireeLe = new Date().toISOString()
   const raison = String(motif || '').replace(/\s+/g, ' ').trim().slice(0, 320)
   if (raison) prop.retraitMotif = raison
-  await save(keys, propositions)
+  await save(keys, prop)
   await audit(keys, 'proposition_retiree', { id, numero: prop.numero, type: prop.type, titre: prop.titre, ...(raison ? { motif: raison } : {}) })
   return { ok: true, id, statut: 'retiree' }
 }
@@ -353,11 +365,11 @@ export async function modifierProposition(keys, { id, payload, source, motif }) 
   // L'ancienne sort des propositions en attente le temps du redépôt, pour ne
   // pas être prise pour un doublon de sa propre correction.
   prop.statut = 'retiree'
-  await save(keys, propositions)
+  await save(keys, prop)
   const retablir = async () => {
     const liste = load(keys)
     const p = liste.find((x) => x.id === id)
-    if (p) { p.statut = 'en_attente'; await save(keys, liste) }
+    if (p) { p.statut = 'en_attente'; await save(keys, p) }
   }
   let res
   try {
@@ -376,7 +388,7 @@ export async function modifierProposition(keys, { id, payload, source, motif }) 
   if (ancienne) {
     ancienne.retireeLe = new Date().toISOString()
     ancienne.remplaceePar = res.id
-    await save(keys, liste)
+    await save(keys, ancienne)
   }
   const raison = String(motif || '').replace(/\s+/g, ' ').trim().slice(0, 320)
   await audit(keys, 'proposition_corrigee', { id, remplaceePar: res.id, numero: prop.numero, type: prop.type, champs: Object.keys(payload), ...(raison ? { motif: raison } : {}) })
@@ -387,7 +399,12 @@ export async function modifierProposition(keys, { id, payload, source, motif }) 
  * Décision de l'administrateur. action: valider | refuser.
  * À la validation, l'écriture réelle est faite ICI, signée de son nom.
  */
-export async function decideProposition(keys, { id, action, par, motif }) {
+export async function decideProposition(keys, decision) {
+  // Une décision à la fois par proposition : un double clic n'écrit pas deux fois.
+  return withFileLock(`proposition:${decision.id}`, () => appliquerDecision(keys, decision))
+}
+
+async function appliquerDecision(keys, { id, action, par, motif }) {
   if (action !== 'valider' && action !== 'refuser') throw new Error('Action attendue : valider | refuser')
   const propositions = load(keys)
   const prop = propositions.find((p) => p.id === id)
@@ -446,7 +463,7 @@ export async function decideProposition(keys, { id, action, par, motif }) {
   prop.decideLe = new Date().toISOString()
   prop.decidePar = auteur
   if (motifRefus) prop.refuseMotif = motifRefus
-  await save(keys, propositions)
+  await save(keys, prop)
   await audit(keys, 'proposition_' + prop.statut, { id, numero: prop.numero, type: prop.type, titre: prop.titre, par: auteur, ...(motifRefus ? { motif: motifRefus } : {}) })
   // Signal d'apprentissage (coût zéro) : un ✗ dit à l'attaché que sa détection
   // manquait de pertinence, un ✓ conforte le réflexe — distillés plus tard.

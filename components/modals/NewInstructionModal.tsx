@@ -21,6 +21,7 @@ import type {
 } from '@/types/instructionTypes';
 import type { ContentieuxDefinition } from '@/types/userTypes';
 import type { KnownPersonsIndex } from '@/utils/knownPersons';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface NewInstructionModalProps {
   isOpen: boolean;
@@ -50,7 +51,7 @@ export const NewInstructionModal = ({
   const [numeroParquet, setNumeroParquet] = useState('');
   const [cabinetId, setCabinetId] = useState('');
   const [magistratInstructeur, setMagistratInstructeur] = useState('');
-  const [dateRI, setDateRI] = useState(() => new Date().toISOString().split('T')[0]);
+  const [dateRI, setDateRI] = useState(() => DateUtils.todayLocal());
   const [origine, setOrigine] = useState<OrigineDossier>('preliminaire');
   const [description, setDescription] = useState('');
   const [contentieuxId, setContentieuxId] = useState<string>(defaultContentieuxId || '');
@@ -149,7 +150,7 @@ export const NewInstructionModal = ({
     setNumeroParquet('');
     setCabinetId(cabinets[0]?.id || '');
     setMagistratInstructeur('');
-    setDateRI(new Date().toISOString().split('T')[0]);
+    setDateRI(DateUtils.todayLocal());
     setOrigine('preliminaire');
     setDescription('');
     setContentieuxId(defaultContentieuxId || '');

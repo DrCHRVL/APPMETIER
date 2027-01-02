@@ -5,6 +5,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { useToast } from '@/contexts/ToastContext';
 import { ResultatAudience, emptyConfiscations } from '@/types/audienceTypes';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface OIConfirmationModalProps {
   isOpen: boolean;
@@ -20,7 +21,7 @@ export const OIConfirmationModal = ({
   enqueteId
 }: OIConfirmationModalProps) => {
   const { showToast } = useToast();
-  const today = new Date().toISOString().split('T')[0];
+  const today = DateUtils.todayLocal();
   const [dateOI, setDateOI] = useState(today);
 
   const handleConfirm = () => {
@@ -71,4 +72,4 @@ export const OIConfirmationModal = ({
       </DialogContent>
     </Dialog>
   );
-};
+};

@@ -46,6 +46,7 @@ import type {
   EvenementInstructionType,
   CategorieExpertise,
 } from '@/types/instructionTypes';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface Props {
   dossier: DossierInstruction;
@@ -725,7 +726,7 @@ const EvenementEditor: React.FC<{
   onCancel: () => void;
 }> = ({ evenement, misEnExamen, victimes, ops, evenementsExistants, customEvtTypes, customExpCats, onSave, onCancel }) => {
   const [type, setType] = useState<EvenementInstructionType>(evenement?.type || 'lancement_cr');
-  const [date, setDate] = useState(evenement?.date?.split('T')[0] || new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(evenement?.date?.split('T')[0] || DateUtils.todayLocal());
   const [titre, setTitre] = useState(evenement?.titre || '');
   const [description, setDescription] = useState(evenement?.description || '');
   const [misEnExamenId, setMisEnExamenId] = useState<string>(evenement?.misEnExamenId?.toString() || '');

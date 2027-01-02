@@ -26,7 +26,7 @@ export const AutorisationValidationModal = ({
   // Initialiser avec la date du jour à l'ouverture
   useEffect(() => {
     if (isOpen) {
-      const today = new Date().toISOString().split('T')[0];
+      const today = DateUtils.todayLocal();
       setDate(today);
       setError(null);
     }
@@ -101,4 +101,4 @@ export const AutorisationValidationModal = ({
       </DialogContent>
     </Dialog>
   );
-};
+};

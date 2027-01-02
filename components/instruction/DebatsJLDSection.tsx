@@ -10,6 +10,7 @@ import type {
   MisEnExamen,
   TypeDebatJLD,
 } from '@/types/instructionTypes';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface Props {
   debats: DebatJLDPlanifie[];
@@ -191,7 +192,7 @@ export const DebatsJLDSection = ({ debats, misEnExamen, onChange, readOnly }: Pr
                             handleUpdate(debat.id, {
                               requisitionsRedigees: e.target.checked,
                               dateRequisitions: e.target.checked
-                                ? debat.dateRequisitions || new Date().toISOString().split('T')[0]
+                                ? debat.dateRequisitions || DateUtils.todayLocal()
                                 : undefined,
                             })
                           }

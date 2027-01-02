@@ -27,7 +27,6 @@
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import path from 'node:path'
 import { attacheTj, tjDataDir, attacheDir, ensureDir, listDocsMeta, readJson, atomicWrite } from './store.mjs'
 import { ensureDocShas, texteDocumentIntegral, sourceTexteIncomplete } from './dossier.mjs'
 import { extraireEntites, majEntitesRegistre, readRegistre } from './registre.mjs'

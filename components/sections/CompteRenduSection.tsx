@@ -13,6 +13,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useUser } from '@/contexts/UserContext';
 import { renderFormattedText, stripClipboardNoise } from '@/lib/formatCR';
 import { useToast } from '@/contexts/ToastContext';
+import { DateUtils } from '@/utils/dateUtils';
 
 interface CompteRenduSectionProps {
   enquete: Enquete;
@@ -274,12 +275,17 @@ export const CompteRenduSection = memo(({
   const { user } = useUser();
   const currentUser = user?.windowsUsername || '';
 
+  // Le brouillon d'un NOUVEAU CR est propre au dossier : une clé commune
+  // rouvrait dans une procédure le texte commencé dans une autre.
+  const cleBrouillon = (crId?: number) =>
+    cleLocaleTj(`cr-draft-${crId || `new-${contentieuxId || ''}-${enquete.id}`}`);
+
   // Charge le contenu de l'éditeur à l'ouverture (brouillon ou markdown converti)
   useEffect(() => {
     if (!editingCR) return;
     isDirtyRef.current = false;
     setError(null);
-    const key = cleLocaleTj(`cr-draft-${editingCR.id || 'new'}`);
+    const key = cleBrouillon(editingCR.id);
     const draft = localStorage.getItem(key);
     let initialHtml = '';
     if (draft) {
@@ -300,7 +306,7 @@ export const CompteRenduSection = memo(({
     if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
     const crId = localCR.id;
     draftTimerRef.current = setTimeout(() => {
-      const key = cleLocaleTj(`cr-draft-${crId || 'new'}`);
+      const key = cleBrouillon(crId);
       localStorage.setItem(key, JSON.stringify({
         description: editorRef.current?.innerHTML || ''
       }));
@@ -364,7 +370,7 @@ export const CompteRenduSection = memo(({
   const [selectedActeCategory, setSelectedActeCategory] = useState<string>('');
   const [selectedActeType, setSelectedActeType] = useState<string>('');
   const [customActeType, setCustomActeType] = useState<string>('');
-  const [acteDate, setActeDate] = useState<string>(new Date().toISOString().split('T')[0]);
+  const [acteDate, setActeDate] = useState<string>(DateUtils.todayLocal());
 
   // Mémoisation des CR triés pour les performances
   const sortedCRs = useMemo(() =>
@@ -392,7 +398,7 @@ export const CompteRenduSection = memo(({
       // Pour les enquêtes, comportement classique
       setEditingCR({
         id: 0,
-        date: new Date().toISOString().split('T')[0],
+        date: DateUtils.todayLocal(),
         enqueteur: '',
         description: '',
         createdBy: currentUser
@@ -411,7 +417,7 @@ export const CompteRenduSection = memo(({
       // Pour une note, comportement classique
       setEditingCR({
         id: 0,
-        date: new Date().toISOString().split('T')[0],
+        date: DateUtils.todayLocal(),
         enqueteur: '',
         description: '',
         type: 'note',
@@ -432,7 +438,7 @@ export const CompteRenduSection = memo(({
 
     setEditingCR({
       id: 0,
-      date: new Date().toISOString().split('T')[0],
+      date: DateUtils.todayLocal(),
       enqueteur: '',
       description: '',
       type: 'synthese',
@@ -449,7 +455,7 @@ export const CompteRenduSection = memo(({
     setSelectedActeCategory('');
     setSelectedActeType('');
     setCustomActeType('');
-    setActeDate(new Date().toISOString().split('T')[0]);
+    setActeDate(DateUtils.todayLocal());
   };
 
   // Validation simple
@@ -512,7 +518,7 @@ export const CompteRenduSection = memo(({
         }
       }
       // Effacer le brouillon après sauvegarde réussie
-      const key = cleLocaleTj(`cr-draft-${localCR.id || 'new'}`);
+      const key = cleBrouillon(localCR.id);
       localStorage.removeItem(key);
       if (draftTimerRef.current) clearTimeout(draftTimerRef.current);
       isDirtyRef.current = false;

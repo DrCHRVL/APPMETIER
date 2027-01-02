@@ -6,7 +6,7 @@
  * rappels d'action) reflète le contentieux sélectionné. Ces widgets ne
  * vivent QUE sur le tableau de bord — pas de doublon dans la liste des enquêtes.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Enquete } from '@/types/interfaces';
 import { ContentieuxId, ContentieuxDefinition } from '@/types/userTypes';
 import { DossierInstruction } from '@/types/instructionTypes';
@@ -29,7 +29,8 @@ interface DashboardPageProps {
   globalTodos: any;
   onUpdateEnquete: (id: number, updates: Partial<Enquete>) => void;
   onGlobalTodosChange: (todos: any) => void;
-  onOpenEnquete: (enqueteOrId: Enquete | number) => void;
+  /** Ouvre un dossier DU contentieux indiqué (celui de l'onglet, pas forcément l'actif). */
+  onOpenEnquete: (enquete: Enquete, contentieuxId: ContentieuxId) => void;
   onOpenInstruction: (dossier: DossierInstruction) => void;
   /**
    * Mode JLD : tableau de bord restreint. Masque les instructions, les rappels
@@ -69,6 +70,21 @@ export const DashboardPage = ({
       setJldActeRef({ enquete, acteId, kind }),
     []
   );
+  const ouvrirEnquete = useCallback(
+    (enquete: Enquete) => onOpenEnquete(enquete, selected),
+    [onOpenEnquete, selected]
+  );
+  const ouvrirDepuisOP = useCallback((enqueteId: number, ctxId: string) => {
+    const enquete = enquetesByContentieux.get(ctxId)?.find(e => e.id === enqueteId);
+    if (enquete) onOpenEnquete(enquete, ctxId);
+  }, [enquetesByContentieux, onOpenEnquete]);
+  // L'écriture vise le contentieux ACTIF : cocher une tâche depuis l'onglet d'un
+  // autre contentieux modifierait le dossier de même id. On ouvre alors la fiche.
+  const modifierEnquete = useCallback((id: number, updates: Partial<Enquete>) => {
+    if (selected === activeContentieux) { onUpdateEnquete(id, updates); return; }
+    const enquete = enquetesByContentieux.get(selected)?.find(e => e.id === id);
+    if (enquete) onOpenEnquete(enquete, selected);
+  }, [selected, activeContentieux, onUpdateEnquete, enquetesByContentieux, onOpenEnquete]);
   const selectedDef = contentieuxDefs.find(c => c.id === selected) || contentieuxDefs[0];
 
   const enquetes = useMemo(
@@ -201,13 +217,13 @@ export const DashboardPage = ({
       <OPTimeline
         enquetesByContentieux={singleCtxMap}
         contentieuxDefs={contentieuxDefs}
-        onEnqueteClick={isJLD ? undefined : onOpenEnquete}
+        onEnqueteClick={isJLD ? undefined : ouvrirDepuisOP}
       />
 
       {/* Échéances d'actes à venir (7 jours) — clic vers l'enquête, ou aperçu d'acte (JLD) */}
       <UpcomingActeDeadlines
         enquetes={activeEnquetes}
-        onOpenEnquete={isJLD ? undefined : onOpenEnquete}
+        onOpenEnquete={isJLD ? undefined : ouvrirEnquete}
         onOpenActe={isJLD ? handleOpenActe : undefined}
       />
 
@@ -218,19 +234,19 @@ export const DashboardPage = ({
           <TodoReminderBar
             enquetes={activeEnquetes}
             globalTodos={globalTodos}
-            onUpdateEnquete={onUpdateEnquete}
+            onUpdateEnquete={modifierEnquete}
             onGlobalTodosChange={onGlobalTodosChange}
-            onOpenEnquete={onOpenEnquete}
+            onOpenEnquete={ouvrirEnquete}
           />
         )}
         <PendingActsJLD
           enquetes={activeEnquetes}
-          onOpenEnquete={isJLD ? undefined : onOpenEnquete}
+          onOpenEnquete={isJLD ? undefined : ouvrirEnquete}
           onOpenActe={isJLD ? handleOpenActe : undefined}
         />
         <PendingPose
           enquetes={activeEnquetes}
-          onOpenEnquete={isJLD ? undefined : onOpenEnquete}
+          onOpenEnquete={isJLD ? undefined : ouvrirEnquete}
           onOpenActe={isJLD ? handleOpenActe : undefined}
         />
       </div>

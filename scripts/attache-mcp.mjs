@@ -57,9 +57,9 @@ import { readInstructionsProjet, writeInstructionsProjet } from './attache/instr
 import { appendMemory, rewriteMemory, memoryStats, MEMORY_BUDGET } from './attache/memory.mjs'
 import { recordLearningSignal, pendingSignals, learningState, learningMetrics, metricsSummary } from './attache/apprentissage.mjs'
 import { bilanStatistiques } from './attache/statistiques.mjs'
-import { genererGraphique, genererGraphiques, GRAPHIQUES } from './attache/statsGraphiques.mjs'
+import { genererGraphiques, GRAPHIQUES } from './attache/statsGraphiques.mjs'
 import { ecranStatistiques, anneesDisponibles } from './attache/statsEcran.mjs'
-import { REGLE_DESCRIPTION_ACTE } from './attache/acteTypes.mjs'
+import { REGLE_DESCRIPTION_ACTE, verifierDescriptionActe } from './attache/acteTypes.mjs'
 
 // `let` : le connecteur (service, longue durée de vie) recharge le trousseau
 // à chaque message — une révocation vaut immédiatement, comme pour les runs
@@ -392,7 +392,7 @@ const TOOLS = [
       },
       required: ['numero', 'kind'],
     },
-    handler: async (a) => enregistrerActe(keys, a),
+    handler: async (a) => { verifierDescriptionActe(a.description); return enregistrerActe(keys, a) },
     write: true,
   },
   {

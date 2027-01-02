@@ -424,7 +424,7 @@ export const ArchivePage = ({
       window.dispatchEvent(new Event('audience-stats-update'));
       showToast('Résultats mis à jour avec succès', 'success');
     } catch (error) {
-      showToast('Erreur lors de la mise à jour', 'error');
+      throw error; // la fenêtre de saisie l'affiche et reste ouverte
     }
   };
 
@@ -442,7 +442,7 @@ export const ArchivePage = ({
       setShowDirectResultModal(false);
       showToast('Procédure de permanence enregistrée avec succès', 'success');
     } catch (error) {
-      showToast('Erreur lors de l\'enregistrement', 'error');
+      throw error; // la fenêtre de saisie l'affiche et reste ouverte
     }
   };
 

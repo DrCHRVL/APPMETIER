@@ -10,10 +10,10 @@
  * instruEcriture.mjs ; les ids rendus ici servent à les cibler.
  */
 import fs from 'node:fs'
-import path from 'node:path'
 import { attacheTj, tjDataDir, readVault, listDocsMeta, docServerKey } from './store.mjs'
 import { decryptJson } from './crypto.mjs'
 import { resumeResultat } from './audience.mjs'
+import { jourLocal } from './ordonnancement.mjs'
 
 function stripHtml(s) {
   return String(s || '').replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')
@@ -153,7 +153,7 @@ export function dossiersInstructionFusionnes(keys, contentieux) {
  * pour s'orienter et anticiper les échéances.
  */
 export function listInstructionDossiers(keys) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = jourLocal()
   return loadAllDossiers(keys).map((d) => {
     const mex = d.misEnExamen || []
     const detenus = mex.filter((m) => m.mesureSurete?.type === 'detenu')

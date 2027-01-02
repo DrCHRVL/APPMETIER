@@ -28,6 +28,7 @@ import { loadContentieux, resolveEnquete, archiverDossier, normalizeNom, proximi
 import { mutateInstruction } from './instruEcriture.mjs'
 import { buildResultatKey, migrateLegacyResultats } from '../../lib/audience/resultatsCles.mjs'
 import { emptyConfiscations, hasAnySaisies, migrateConfiscations, mergeConfiscations, countConfiscations } from '../../lib/stats/audienceCore.mjs'
+import { jourLocal } from './ordonnancement.mjs'
 
 const COFFRE = 'audience'
 
@@ -46,7 +47,7 @@ function authorOf(keys) {
   return keys?.grantedBy || 'admin'
 }
 
-const aujourdhui = () => new Date().toISOString().slice(0, 10)
+const aujourdhui = () => jourLocal()
 
 /** AAAA-MM-JJ (JJ/MM/AAAA toléré) — date calendaire réelle, sinon erreur. */
 function isoDate(v, champ) {

@@ -51,7 +51,7 @@ interface EnquetePreviewProps {
   onProlongationRequest?: (enqueteId: number, acteId: number, type: 'acte' | 'ecoute' | 'geoloc') => void;
   onPoseRequest?: (enqueteId: number, acteId: number, type: 'acte' | 'ecoute' | 'geoloc') => void;
   onValidateProlongationRequest?: (enqueteId: number, acteId: number, type: 'acte' | 'ecoute' | 'geoloc') => void;
-  onValidateAutorisationRequest?: (enqueteId: number, acteId: number, type: 'acte' | 'ecoute' | 'geoloc') => void;
+  onValidateAutorisationRequest?: (enqueteId: number, acteId: number, type: 'acte' | 'ecoute' | 'geoloc', date: string) => void;
   visualAlertRules?: VisualAlertRule[];
   /** Surlignage ambre de la ligne « Dernier CR » quand alerte cr_delay active. Défaut true. */
   crDelayHighlight?: boolean;
@@ -310,8 +310,7 @@ export const EnquetePreview = React.memo(({
 
   const handleValidateAutorisation = (date: string) => {
     if (selectedActe && onValidateAutorisationRequest) {
-      onValidateAutorisationRequest(enquete.id, selectedActe.id, selectedActe.type);
-      showToast('Autorisation validée', 'success');
+      onValidateAutorisationRequest(enquete.id, selectedActe.id, selectedActe.type, date);
       setSelectedActe(null);
       setShowAutorisationModal(false);
     }
