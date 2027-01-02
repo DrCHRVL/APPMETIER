@@ -358,14 +358,7 @@ export class InstructionSyncService {
 
     this.isSync = true;
     try {
-      const [localDossiers, localTombstones, personalServer] = await Promise.all([
-        SiralBridge.getData<DossierInstruction[]>(dossiersKey(username), []),
-        SiralBridge.getData<InstructionTombstone[]>(tombstonesKey(username), []),
-        api.instructionSync_pull!(networkPath, username),
-      ]);
-
-      const local = Array.isArray(localDossiers) ? localDossiers : [];
-      const localTomb = Array.isArray(localTombstones) ? localTombstones : [];
+      const personalServer = await api.instructionSync_pull!(networkPath, username);
 
       // ── Partage : partenaires réciproques (double consentement) ──
       const declined = new Set(this.shareConfig.declined.map(sanitizeUser));
@@ -422,6 +415,15 @@ export class InstructionSyncService {
         personalServer?.version || 0,
         sharedServer?.version || 0,
       );
+
+      // Lecture locale APRÈS tous les téléchargements : une saisie faite entre-temps
+      // serait sinon écrasée par la fusion.
+      const [localDossiers, localTombstones] = await Promise.all([
+        SiralBridge.getData<DossierInstruction[]>(dossiersKey(username), []),
+        SiralBridge.getData<InstructionTombstone[]>(tombstonesKey(username), []),
+      ]);
+      const local = Array.isArray(localDossiers) ? localDossiers : [];
+      const localTomb = Array.isArray(localTombstones) ? localTombstones : [];
 
       const { dossiers, tombstones } = mergeMany(
         [local, personalServer?.dossiers, sharedServer?.dossiers, ...partnerSources],

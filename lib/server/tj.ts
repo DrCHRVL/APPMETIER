@@ -11,7 +11,7 @@
  *  - la création/gestion des TJ est réservée à l'administrateur.
  */
 import crypto from 'crypto'
-import { dataDir, readJson, writeJson, withFileLock, DEFAULT_TJ_ID, isSafeTjId } from './store'
+import { dataDir, readJsonStrict, writeJson, withFileLock, DEFAULT_TJ_ID, isSafeTjId } from './store'
 import { hashPassword, verifyPassword } from './password'
 import { setupCode, safeEqual } from './auth'
 
@@ -40,7 +40,7 @@ function defaultEntry(): TjEntry {
 
 /** Registre complet — le TJ par défaut existe toujours, même sans tjs.json. */
 export function listTjs(): TjEntry[] {
-  const stored = readJson<TjEntry[]>(registryPath(), [])
+  const stored = readJsonStrict<TjEntry[]>(registryPath(), [])
   if (!stored.some((t) => t.id === DEFAULT_TJ_ID)) {
     return [defaultEntry(), ...stored]
   }

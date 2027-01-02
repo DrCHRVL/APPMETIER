@@ -44,7 +44,7 @@ import { audit } from './journal.mjs'
 import { runAgent, agentConfig } from './agent.mjs'
 import { economicalModel } from './subagents.mjs'
 import { prompt as promptConsigne } from './consignes.mjs'
-import { enregistrerVersement } from './versement.mjs'
+import { enregistrerVersement, listerVersements } from './versement.mjs'
 
 const FILE = () => attacheDir('flux.json')
 
@@ -293,9 +293,17 @@ function deltas(keys, e, d, reg, metas) {
   const pretes = []   // fichées (ou fiche abandonnée) → jointes au run
   const enAttente = [] // pas encore ingérées / fichées → prochain passage
   let marqueesSilence = 0
+  // Déjà confiées à l'analyse complète d'un versement massif : ingérées après
+  // coup, elles reviendraient sinon comme nouvelles et le relanceraient.
+  const confiees = new Map()
+  for (const v of listerVersements()) {
+    if (String(v.numero) !== String(e.numero)) continue
+    for (const rel of v.rels) confiees.set(rel, v.enregistreLe)
+  }
   for (const m of metas) {
     const rel = String(m.rel)
     if (rel.startsWith('MD/')) continue
+    if (confiees.has(rel) && String(m.savedAt || '') <= confiees.get(rel)) continue
     const r = reg.pieces[rel]
     if (r?.flux) continue
     if (String(m.savedAt || '') < baselineAt) {

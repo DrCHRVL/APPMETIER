@@ -13,7 +13,7 @@
  * Le serveur ne détient jamais la clé privée en clair.
  */
 import { requireTjSession, handle, jsonResponse } from '@/lib/server/auth'
-import { dataDir, readJson, writeJson, withFileLock, appendLog } from '@/lib/server/store'
+import { dataDir, readJsonStrict, writeJson, withFileLock, appendLog } from '@/lib/server/store'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,7 +30,7 @@ const fichier = () => dataDir('escrow-keypair.json')
 export async function GET(req: Request) {
   return handle(async () => {
     const session = requireTjSession(req)
-    const pair = readJson<EscrowKeypair | null>(fichier(), null)
+    const pair = readJsonStrict<EscrowKeypair | null>(fichier(), null)
     if (!pair) return jsonResponse({ exists: false }, { status: 404 })
     const prive = new URL(req.url).searchParams.get('prive') === '1'
     if (prive) {
@@ -54,7 +54,7 @@ export async function PUT(req: Request) {
       return jsonResponse({ error: 'Paire de clés invalide' }, { status: 400 })
     }
     return withFileLock('escrow-keypair', async () => {
-      if (readJson<EscrowKeypair | null>(fichier(), null)) {
+      if (readJsonStrict<EscrowKeypair | null>(fichier(), null)) {
         return jsonResponse({ error: 'Une paire existe déjà (remplacement impossible par l’application)' }, { status: 409 })
       }
       const pair: EscrowKeypair = {

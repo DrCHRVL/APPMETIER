@@ -153,12 +153,10 @@ export class AlertSyncService {
 
   private async performSync(): Promise<void> {
     try {
-      const [serverFile, localRules, localValidations, legacy] = await Promise.all([
-        pullServer(),
-        readLocalRules(),
-        readLocalValidations(),
-        pullLegacyAlerts(),
-      ]);
+      // Le serveur d'abord, le local ENSUITE : une saisie faite pendant le
+      // téléchargement (jusqu'à 15 s) serait sinon écrasée par la fusion.
+      const [serverFile, legacy] = await Promise.all([pullServer(), pullLegacyAlerts()]);
+      const [localRules, localValidations] = await Promise.all([readLocalRules(), readLocalValidations()]);
 
       const serverRules = serverFile?.alertRules ?? [];
       const serverValidations = serverFile?.alertValidations ?? {};

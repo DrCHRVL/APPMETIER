@@ -227,10 +227,25 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
     }
   }
 
+  /** Pour les COPIES : null = pièce absente du serveur ; toute autre panne lève (à retenter, pas à abandonner). */
+  async function docDownloadStrict(enquete: string, rel: string): Promise<Uint8Array | null> {
+    const res = await api(docUrl(enquete, rel), { timeoutMs: 120000 })
+    if (res.status === 404) return null
+    if (!res.ok) throw new NetworkError('Pièce momentanément inaccessible (' + res.status + ')')
+    const bytes = await docDecrypt(new Uint8Array(await res.arrayBuffer()))
+    if (!bytes) throw new Error('Pièce illisible : ' + rel)
+    return bytes
+  }
+
+  const docUrl = (enquete: string, rel: string) =>
+    `/api/docs/${encodeURIComponent(serverKey(enquete))}/${rel.split('/').map(encodeURIComponent).join('/')}`
+
   async function docDownload(enquete: string, rel: string): Promise<Uint8Array | null> {
-    const res = await api(`/api/docs/${encodeURIComponent(serverKey(enquete))}/${rel.split('/').map(encodeURIComponent).join('/')}`, { timeoutMs: 120000 })
-    if (!res.ok) return null
-    const buf = new Uint8Array(await res.arrayBuffer())
+    const res = await api(docUrl(enquete, rel), { timeoutMs: 120000 })
+    return res.ok ? docDecrypt(new Uint8Array(await res.arrayBuffer())) : null
+  }
+
+  async function docDecrypt(buf: Uint8Array): Promise<Uint8Array | null> {
     if (buf.length < 16 || buf[0] !== DOC_MAGIC[0] || buf[1] !== DOC_MAGIC[1] || buf[2] !== DOC_MAGIC[2] || buf[3] !== DOC_MAGIC[3]) return null
     const iv = b64.encode(buf.subarray(4, 16))
     return decryptBytes(key, iv, buf.subarray(16))
@@ -266,14 +281,14 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
     }
   }
 
-  async function docList(enquete: string): Promise<Array<{ rel: string, size: number, savedAt: string, category?: string, originalName?: string, sha?: string }>> {
-    try {
-      const res = await api(`/api/docs/${encodeURIComponent(serverKey(enquete))}`)
-      if (!res.ok) return []
-      const { documents } = await res.json()
-      return documents
-    } catch { return [] }
+  /** Liste des pièces ; lève si le serveur ne répond pas (liste illisible ≠ dossier vide). */
+  async function docListStrict(enquete: string): Promise<Array<{ rel: string, size: number, savedAt: string, category?: string, originalName?: string, sha?: string }>> {
+    const res = await api(`/api/docs/${encodeURIComponent(serverKey(enquete))}`)
+    if (!res.ok) throw new NetworkError('Liste des pièces inaccessible (' + res.status + ')')
+    return (await res.json()).documents
   }
+
+  const docList = (enquete: string) => docListStrict(enquete).catch(() => [])
 
   function mimeOf(name: string): string {
     const ext = name.toLowerCase().split('.').pop() || ''
@@ -472,7 +487,9 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
       return { count: entries.length, totalSize: total, averageSize: entries.length ? Math.round(total / entries.length) : 0 }
     },
     cleanOldBackups: async (keepCount: unknown) => {
-      const list = await (bridge.listDataJsonBackups as () => Promise<Array<{ name: string, size: number }>>)()
+      // Seules les copies quotidiennes tournent ; celles prises avant une restauration restent.
+      const list = (await (bridge.listDataJsonBackups as () => Promise<Array<{ name: string, size: number }>>)())
+        .filter((b) => b.name.startsWith('data_backup_'))
       const n = Number(keepCount)
       const toDelete = list.slice(Number.isFinite(n) ? n : 10)
       let freed = 0
@@ -722,7 +739,7 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
           continue
         }
         try {
-          const bytes = await docDownload(enq, f.cheminRelatif)
+          const bytes = await docDownloadStrict(enq, f.cheminRelatif)
           if (!bytes) { allOk = false; continue }
           await fsa.writeToFolder(token, enq, sub, cat, name, bytes)
         } catch {
@@ -737,7 +754,7 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
       const token = String(pathToValidate || '')
       if (!fsa.isFsaToken(token)) return false
       const ok = await fsa.validateFolder(token)
-      if (ok) fsa.flushPendingCopies(docDownload).catch(() => {})
+      if (ok) fsa.flushPendingCopies(docDownloadStrict).catch(() => {})
       return ok
     },
     selectFolder: async () => {
@@ -781,8 +798,16 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
         result.externalAccessible = false
         return result
       }
-      await fsa.flushPendingCopies(docDownload).catch(() => {})
-      const internal = await docList(enq)
+      await fsa.flushPendingCopies(docDownloadStrict).catch(() => {})
+      // Sans la liste, chaque fichier du commun passerait pour nouveau et
+      // écraserait la version du serveur.
+      let internal: Awaited<ReturnType<typeof docListStrict>>
+      try {
+        internal = await docListStrict(enq)
+      } catch {
+        result.errors.push('Liste des pièces inaccessible : synchronisation reportée')
+        return result
+      }
       result.totalInternal = internal.length
       // MD/ (copies markdown pour l'IA) et Dossier/ (arborescences versées) sont
       // des zones internes à l'application : jamais poussées vers le commun
@@ -801,7 +826,7 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
           const name = d.originalName || d.rel.split('/').pop() || ''
           if (externalCanon.has(canonDoc(name))) continue
           try {
-            const bytes = await docDownload(enq, d.rel)
+            const bytes = await docDownloadStrict(enq, d.rel)
             if (bytes) { await fsa.writeToFolder(token, enq, sub, cat, name, bytes); result.addedToExternal.push(name) }
             else { result.notOnCommun.push(d.rel); result.errors.push(`Document introuvable en interne : ${name}`) }
           } catch (e) {
@@ -1230,7 +1255,7 @@ export function buildWebBridge({ keys, me }: BuildOptions): Record<string, AnyFn
   // la permission du dossier est encore accordée), sinon rejouées au prochain
   // passage par « Configurer chemin » ou « Synchroniser ».
   setTimeout(() => {
-    import('./folderAccess').then((f) => f.flushPendingCopies(docDownload)).catch(() => {})
+    import('./folderAccess').then((f) => f.flushPendingCopies(docDownloadStrict)).catch(() => {})
   }, 8000)
 
   function metaOf(metadata: unknown): { savedAt?: string, savedBy?: string } {

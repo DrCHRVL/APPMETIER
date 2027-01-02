@@ -89,6 +89,26 @@ export function readJson<T>(filePath: string, fallback: T): T {
   }
 }
 
+/**
+ * Pour les fichiers qu'on RÉÉCRIT d'après ce qu'on a lu (coffres, index des
+ * pièces, comptes) : seul un fichier ABSENT rend `fallback`. Illisible, il lève
+ * une erreur — le prendre pour vide ferait écraser les données par du vide.
+ */
+export function readJsonStrict<T>(filePath: string, fallback: T): T {
+  let raw: string
+  try {
+    raw = fs.readFileSync(filePath, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return fallback
+    throw e
+  }
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    throw new Error(`Fichier illisible : ${filePath}`)
+  }
+}
+
 export function writeJson(filePath: string, value: unknown) {
   atomicWrite(filePath, JSON.stringify(value, null, 2))
 }
@@ -132,7 +152,7 @@ function versionsDir(tj: string, name: string) { return tjDataDir(tj, 'vaults', 
 
 export function readVault(tj: string, name: string): VaultEnvelope | null {
   if (!isSafeName(name)) throw new Error('Nom de coffre invalide')
-  return readJson<VaultEnvelope | null>(vaultPath(tj, name), null)
+  return readJsonStrict<VaultEnvelope | null>(vaultPath(tj, name), null)
 }
 
 /** Élagage de l'historique : conserve tout < 48 h, 1/jour 30 j, 1/sem 1 an. */
@@ -267,7 +287,7 @@ export async function saveDoc(tj: string, enquete: string, rel: string, content:
   const p = docPath(tj, enquete, rel)
   return withFileLock(`docs:${tj}:${enquete}`, async () => {
     atomicWrite(p, content)
-    const index = readJson<DocMeta[]>(docMetaPath(tj, enquete), [])
+    const index = readJsonStrict<DocMeta[]>(docMetaPath(tj, enquete), [])
     const entry: DocMeta = { rel, size: content.length, savedAt: new Date().toISOString(), ...meta }
     const next = index.filter((d) => d.rel !== rel).concat(entry)
     writeJson(docMetaPath(tj, enquete), next)
@@ -296,7 +316,7 @@ export async function moveDoc(tj: string, enquete: string, from: string, to: str
     if (fs.existsSync(dst)) throw new Error('Une pièce existe déjà sous ce chemin')
     fs.mkdirSync(path.dirname(dst), { recursive: true })
     fs.renameSync(src, dst)
-    const index = readJson<DocMeta[]>(docMetaPath(tj, enquete), [])
+    const index = readJsonStrict<DocMeta[]>(docMetaPath(tj, enquete), [])
     const entry = index.find((d) => d.rel === from)
     const moved: DocMeta = {
       ...(entry || { size: fs.statSync(dst).size, savedAt: new Date().toISOString(), savedBy: '' }),
@@ -349,8 +369,8 @@ export async function transferDoc(tj: string, fromEnquete: string, rel: string, 
     if (fs.existsSync(dst)) throw new Error('Une pièce existe déjà sous ce chemin dans le dossier cible')
     fs.mkdirSync(path.dirname(dst), { recursive: true })
     fs.renameSync(src, dst)
-    const indexSrc = readJson<DocMeta[]>(docMetaPath(tj, fromEnquete), [])
-    const indexDst = readJson<DocMeta[]>(docMetaPath(tj, toEnquete), [])
+    const indexSrc = readJsonStrict<DocMeta[]>(docMetaPath(tj, fromEnquete), [])
+    const indexDst = readJsonStrict<DocMeta[]>(docMetaPath(tj, toEnquete), [])
     const entry = indexSrc.find((d) => d.rel === rel)
     const moved: DocMeta = {
       ...(entry || { size: fs.statSync(dst).size, savedAt: new Date().toISOString(), savedBy: '' }),
@@ -406,13 +426,13 @@ export async function rekeyDocs(tj: string, fromEnquete: string, toEnquete: stri
   const [a, b] = [fromEnquete, toEnquete].sort()
   return withFileLock(`docs:${tj}:${a}`, () => withFileLock(`docs:${tj}:${b}`, async () => {
     if (!fs.existsSync(srcDir)) return { deplacees: 0, conflits: [] }
-    const indexSrc = readJson<DocMeta[]>(docMetaPath(tj, fromEnquete), [])
+    const indexSrc = readJsonStrict<DocMeta[]>(docMetaPath(tj, fromEnquete), [])
     if (!fs.existsSync(dstDir)) {
       ensureDir(path.dirname(dstDir))
       fs.renameSync(srcDir, dstDir)
       return { deplacees: indexSrc.length, conflits: [] }
     }
-    const indexDst = readJson<DocMeta[]>(docMetaPath(tj, toEnquete), [])
+    const indexDst = readJsonStrict<DocMeta[]>(docMetaPath(tj, toEnquete), [])
     const restants: DocMeta[] = []
     const conflits: string[] = []
     let deplacees = 0
@@ -437,7 +457,7 @@ export async function deleteDoc(tj: string, enquete: string, rel: string): Promi
   return withFileLock(`docs:${tj}:${enquete}`, async () => {
     let existed = false
     if (fs.existsSync(p)) { fs.unlinkSync(p); existed = true }
-    const index = readJson<DocMeta[]>(docMetaPath(tj, enquete), [])
+    const index = readJsonStrict<DocMeta[]>(docMetaPath(tj, enquete), [])
     writeJson(docMetaPath(tj, enquete), index.filter((d) => d.rel !== rel))
     return existed
   })
@@ -445,7 +465,7 @@ export async function deleteDoc(tj: string, enquete: string, rel: string): Promi
 
 export function listDocs(tj: string, enquete: string): DocMeta[] {
   if (!isSafeName(enquete)) throw new Error('Nom invalide')
-  return readJson<DocMeta[]>(docMetaPath(tj, enquete), [])
+  return readJsonStrict<DocMeta[]>(docMetaPath(tj, enquete), [])
 }
 
 // ════════════════════════════════════════════════════════════════════════

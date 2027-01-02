@@ -91,6 +91,30 @@ export function writeRegistre(keys, docKey, reg) {
   atomicWrite(registrePath(docKey), JSON.stringify(encryptJson(keys.global, reg)))
 }
 
+const etatFiche = (e) => JSON.stringify([e?.fiche, e?.ficheEnCours, e?.ficheEchecs])
+
+/**
+ * Écrit un pas de mini-fiches SANS écraser ce qui a bougé pendant l'appel au
+ * modèle (plusieurs minutes) : ingestion, marques de flux, autre pas. Le registre
+ * est relu ; seules les fiches changées par CE pas y sont reportées, si la pièce
+ * est toujours la même. `avant` : état des fiches au début du pas.
+ */
+function reporterFiches(keys, docKey, reg, avant) {
+  const frais = readRegistre(keys, docKey)
+  const presentes = new Set(listDocsMeta(attacheTj(), docKey).map((d) => String(d.rel)))
+  for (const rel of Object.keys(frais.pieces)) if (!presentes.has(rel)) delete frais.pieces[rel]
+  for (const [rel, e] of Object.entries(reg.pieces)) {
+    const cible = frais.pieces[rel]
+    if (!cible || cible.sha !== e.sha || etatFiche(e) === avant.get(rel)) continue
+    for (const champ of ['fiche', 'ficheEnCours', 'ficheEchecs']) {
+      if (e[champ] === undefined) delete cible[champ]
+      else cible[champ] = e[champ]
+    }
+  }
+  writeRegistre(keys, docKey, frais)
+  return frais
+}
+
 function docKeysAvecRegistre() {
   const dir = attacheDir('registre')
   if (!fs.existsSync(dir)) return []
@@ -338,6 +362,7 @@ export async function registreFichesStep(keys, { maxPieces = LOT_PIECES, docKey:
   // premier dossier du registre qui a du travail.
   for (const docKey of docKeysAvecRegistre().filter((k) => !seulement || k === seulement)) {
     const reg = readRegistre(keys, docKey)
+    const avant = new Map(Object.entries(reg.pieces).map(([rel, e]) => [rel, etatFiche(e)]))
     const copies = propageFichesDoublons(reg)
     const metas = listDocsMeta(attacheTj(), docKey)
     const presentes = new Set(metas.map((d) => String(d.rel)))
@@ -354,7 +379,7 @@ export async function registreFichesStep(keys, { maxPieces = LOT_PIECES, docKey:
       .filter(([, e]) => !e.sha || (!shaVus.has(e.sha) && shaVus.add(e.sha)))
       .map(([rel]) => rel)
     if (!aFicher.length) {
-      if (copies || purgees) writeRegistre(keys, docKey, reg)
+      if (copies || purgees) reporterFiches(keys, docKey, reg, avant)
       continue
     }
 
@@ -391,7 +416,7 @@ export async function registreFichesStep(keys, { maxPieces = LOT_PIECES, docKey:
         lot.push({ rel, partie: k, parties, texte: t, id: parties > 1 ? `${rel} [partie ${k + 1}/${parties}]` : rel })
       }
     }
-    if (!lot.length) { writeRegistre(keys, docKey, reg); continue }
+    if (!lot.length) { reporterFiches(keys, docKey, reg, avant); continue }
 
     const model = economicalModel()
     const run = await runClaudeJson(promptLotFiches(keys, numero, lot), model)
@@ -433,8 +458,8 @@ export async function registreFichesStep(keys, { maxPieces = LOT_PIECES, docKey:
       for (const { rel } of lot) echoue(rel)
     }
     propageFichesDoublons(reg)
-    writeRegistre(keys, docKey, reg)
-    const restantes = Object.values(reg.pieces).filter(ficheAFaire).length
+    const ecrit = reporterFiches(keys, docKey, reg, avant)
+    const restantes = Object.values(ecrit.pieces).filter(ficheAFaire).length
     return { dossier: numero, faites, copies, echecs, restantes, ...(run.ok ? {} : { erreur: run.error }) }
   }
   return null

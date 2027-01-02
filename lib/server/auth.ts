@@ -12,7 +12,7 @@
  */
 import fs from 'fs'
 import crypto from 'crypto'
-import { dataDir, ensureDir, readJson, writeJson, withFileLock, DEFAULT_TJ_ID } from './store'
+import { dataDir, ensureDir, readJsonStrict, writeJson, withFileLock, DEFAULT_TJ_ID } from './store'
 import { listTjs } from './tj'
 
 const SESSION_HOURS = 12
@@ -105,7 +105,7 @@ export function canInitializeTj(account: Account | null, tj: string): boolean {
 function accountsPath() { return dataDir('accounts.json') }
 
 export function listAccounts(): Account[] {
-  return readJson<Account[]>(accountsPath(), [])
+  return readJsonStrict<Account[]>(accountsPath(), [])
 }
 
 export function findAccount(username: string): Account | null {

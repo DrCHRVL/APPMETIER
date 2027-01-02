@@ -153,13 +153,14 @@ export class DeletedIdsSyncService {
 
   private async performSync(): Promise<void> {
     try {
-      const [serverFile, localEnq, localActe, localCR, localMEC, legacy] = await Promise.all([
-        pullServer(),
+      // Le serveur d'abord, le local ENSUITE : une saisie faite pendant le
+      // téléchargement (jusqu'à 15 s) serait sinon écrasée par la fusion.
+      const [serverFile, legacy] = await Promise.all([pullServer(), pullLegacyTombstones()]);
+      const [localEnq, localActe, localCR, localMEC] = await Promise.all([
         readLocal(DELETED_ENQUETE_IDS_KEY),
         readLocal(DELETED_ACTE_IDS_KEY),
         readLocal(DELETED_CR_IDS_KEY),
         readLocal(DELETED_MEC_IDS_KEY),
-        pullLegacyTombstones(),
       ]);
 
       const serverEnq  = serverFile?.enqueteIds ?? [];

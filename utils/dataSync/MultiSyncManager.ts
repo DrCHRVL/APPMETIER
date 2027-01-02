@@ -192,6 +192,9 @@ class ContentieuxSyncInstance {
     const moniteur = activiteDebut(`Synchronisation ${this.definition?.label || this.contentieuxId}`, 'sync');
 
     try {
+      // Le serveur d'abord, le local ENSUITE : une saisie faite pendant le
+      // téléchargement (jusqu'à 15 s) serait sinon écrasée par la fusion.
+      const serverResponse = await this.getServerData();
       // Persister les modifications locales en attente (throttle du store)
       // avant de lire les données locales, pour ne pas synchroniser un cache
       // périmé.
@@ -199,7 +202,6 @@ class ContentieuxSyncInstance {
         try { await _preSyncFlush(); } catch { /* flush best-effort */ }
       }
       const localData = await this.getLocalData();
-      const serverResponse = await this.getServerData();
 
       // Première sync
       if (!serverResponse) {

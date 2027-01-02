@@ -400,22 +400,9 @@ class BackupManager {
   // 🆕 ROTATION DES COPIES DE DATA.JSON
   private async rotateDataJsonBackups(): Promise<void> {
     try {
-      if (window.siralBridge && window.siralBridge.listFiles && window.siralBridge.deleteFile) {
-        const backupFiles = await window.siralBridge.listFiles('backups');
-        const dataBackups = backupFiles
-          .filter(file => file.startsWith('data_backup_') && file.endsWith('.json'))
-          .sort()
-          .reverse();
-        
-        if (dataBackups.length > BackupManager.DATA_JSON_BACKUP_COUNT) {
-          const filesToRemove = dataBackups.slice(BackupManager.DATA_JSON_BACKUP_COUNT);
-          console.log(`🔄 Rotating data.json backups: removing ${filesToRemove.length} old copies`);
-          
-          for (const file of filesToRemove) {
-            await window.siralBridge.deleteFile('backups', file);
-          }
-        }
-      }
+      // Les copies vivent dans le magasin « backups » du navigateur, pas parmi les
+      // fichiers locaux : les y chercher ne trouvait rien, et elles s'accumulaient.
+      await window.siralBridge?.cleanOldBackups?.(BackupManager.DATA_JSON_BACKUP_COUNT);
     } catch (error) {
       console.error('❌ Error rotating data.json backups:', error);
     }

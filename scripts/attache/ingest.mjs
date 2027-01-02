@@ -61,6 +61,12 @@ export function readIngestState(docKey) {
   return readJson(statePath(docKey), { v: 0, sig: null, echecs: {} })
 }
 
+/** Pièces dont le texte n'a pas pu être extrait, inchangées depuis : inutile de les attendre. */
+export function piecesIllisibles(docKey, metas) {
+  const { echecs = {} } = readIngestState(docKey)
+  return new Set(metas.filter((m) => echecs[m.rel] === String(m.savedAt)).map((m) => String(m.rel)))
+}
+
 function writeIngestState(docKey, state) {
   ensureDir(attacheDir('ingest'))
   atomicWrite(statePath(docKey), JSON.stringify(state, null, 2))
